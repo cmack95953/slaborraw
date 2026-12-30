@@ -195,7 +195,6 @@ def import_distribution_certificate(keychain_path)
   import_certificate(
     certificate_path: legacy,
     certificate_password: password,
-    keychain_name: KEYCHAIN_NAME,
     keychain_path: keychain_path,
     keychain_password: KEYCHAIN_PASSWORD,
     log_output: false
