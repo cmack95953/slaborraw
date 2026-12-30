@@ -419,7 +419,12 @@ export default function App() {
           onNote={(value) => selected && patch(selected.id, { textOverride: value })}
           onPrice={(grade) => selected && setPriceTarget({ cardId: selected.id, grade })}
         />
-        <PriceSheet card={priceIdentity} grade={priceTarget?.grade ?? null} onClose={() => setPriceTarget(null)} />
+        <PriceSheet
+          card={priceIdentity}
+          grade={priceTarget?.grade ?? null}
+          onClose={() => setPriceTarget(null)}
+          onCopied={() => flash('Search copied, paste it in')}
+        />
         <SettingsSheet
           open={settingsOpen}
           settings={settings}

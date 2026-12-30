@@ -13,10 +13,12 @@ export function PriceSheet({
   card,
   grade,
   onClose,
+  onCopied,
 }: {
   card: CardIdentification | null
   grade: SaleGrade | null
   onClose: () => void
+  onCopied: () => void
 }) {
   const links = card && grade ? saleLinks(card, grade) : null
   return (
@@ -37,6 +39,9 @@ export function PriceSheet({
             href={links.cardLadder}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => {
+              void navigator.clipboard.writeText(links.query).then(onCopied).catch(() => undefined)
+            }}
             className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-emerald-400 text-base font-semibold text-slate-950 active:scale-[0.99]"
           >
             Card Ladder
