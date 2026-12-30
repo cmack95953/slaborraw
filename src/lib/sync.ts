@@ -14,7 +14,10 @@ export async function pullHistory(passcode: string, syncKey: string): Promise<Hi
       headers: { [PASSCODE_HEADER]: passcode, [SYNC_HEADER]: syncKey },
     })
     if (!response.ok) throw new Error('History sync unavailable')
-    const data = (await response.json()) as { items?: HistoryRecord[]; nextCursor?: string | null }
+    const data = (await response.json()) as {
+      items?: Array<HistoryRecord & { hasThumb?: boolean }>
+      nextCursor?: string | null
+    }
     records.push(...(data.items ?? []))
     if (!data.nextCursor) break
     cursor = data.nextCursor
@@ -45,8 +48,8 @@ export async function pullThumb(passcode: string, syncKey: string, id: string): 
     headers: { [PASSCODE_HEADER]: passcode, [SYNC_HEADER]: syncKey },
   })
   if (!response.ok) return null
-  const blob = await response.blob()
-  return URL.createObjectURL(blob)
+  const data = (await response.json()) as { thumb?: string }
+  return data.thumb ?? null
 }
 
 export async function deleteRemoteHistory(passcode: string, syncKey: string, id: string): Promise<void> {

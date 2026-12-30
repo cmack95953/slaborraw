@@ -15,8 +15,7 @@ interface Env {
   IDENTIFY_MODEL?: string
   RESEARCH_MODEL?: string
   ALLOWED_ORIGINS?: string
-  HISTORY_DB?: D1Database
-  THUMBS?: R2Bucket
+  SLABORRAW_KV?: KVNamespace
 }
 
 const hits = new Map<string, number[]>()

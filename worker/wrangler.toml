@@ -26,17 +26,7 @@ head_sampling_rate = 0.05
 #   npx wrangler secret put XAI_API_KEY
 #   npx wrangler secret put APP_PASSCODE
 # Free plan: do not set [limits] cpu_ms.
-# Create these once, then paste the D1 database_id below:
-#   npx wrangler d1 create slaborraw-history
-#   npx wrangler r2 bucket create slaborraw-thumbs
-#   npx wrangler d1 migrations apply slaborraw-history --remote
 
-[[d1_databases]]
-binding = "HISTORY_DB"
-database_name = "slaborraw-history"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
-migrations_dir = "migrations"
-
-[[r2_buckets]]
-binding = "THUMBS"
-bucket_name = "slaborraw-thumbs"
+[[kv_namespaces]]
+binding = "SLABORRAW_KV"
+id = "150f2deaa2cd4fadae4c391e401e00be"

@@ -88,18 +88,10 @@ After pulling Worker changes, redeploy the Worker.
 
 ## History sync
 
-History stays in IndexedDB if sync is down. Cloud backup uses D1 for records and R2 for ~400px JPEG thumbnails. The sync key is separate from the app passcode and is stored hashed.
+History stays in IndexedDB if sync is down. Cloud backup uses the existing KV namespace `SLABORRAW_KV`. Records are stored as `h:<syncKeyHash>:<id>` and thumbnails as `t:<syncKeyHash>:<id>`. The sync key is hashed before it is used in those keys. Writes happen only when a record is created or changed.
 
 ```bash
 cd worker
-npx wrangler d1 create slaborraw-history
-npx wrangler r2 bucket create slaborraw-thumbs
-```
-
-Paste the D1 `database_id` into `worker/wrangler.toml`, then:
-
-```bash
-npx wrangler d1 migrations apply slaborraw-history --remote
 npx wrangler deploy
 ```
 

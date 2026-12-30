@@ -79,8 +79,14 @@ export async function makeThumb(source: Blob, edge = 400): Promise<Blob> {
   }
   ctx.drawImage(bitmap, 0, 0, width, height)
   bitmap.close()
+  for (const quality of [0.72, 0.58, 0.45]) {
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((next) => (next ? resolve(next) : reject(new Error('Thumbnail failed'))), 'image/jpeg', quality)
+    })
+    if (blob.size <= 60_000) return blob
+  }
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Thumbnail failed'))), 'image/jpeg', 0.72)
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Thumbnail failed'))), 'image/jpeg', 0.4)
   })
 }
 

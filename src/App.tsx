@@ -237,8 +237,11 @@ export default function App() {
       }
       await putHistoryMany(merged)
       setHistory(merged.filter((record) => !record.deleted).map((record) => record.card))
+      const remoteById = new Map(remote.map((record) => [record.id, record]))
       for (const record of mergedLocal) {
-        if (!record.card.example) void uploadHistory(record)
+        if (record.card.example || record.deleted) continue
+        const remoteRecord = remoteById.get(record.id)
+        if (!remoteRecord || record.updatedAt > remoteRecord.updatedAt) void uploadHistory(record)
       }
     } catch {
       // Offline or Worker sync is down; IndexedDB history still works.
