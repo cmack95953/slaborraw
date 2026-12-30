@@ -1,6 +1,7 @@
 import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './schema'
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
-import { runPipeline, type PipelineEvent } from './pipeline'
+import { runPipeline, fetchVariantComps, type PipelineEvent } from './pipeline'
+import { cardQuery } from './prompt'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
 
@@ -61,6 +62,28 @@ export default {
         200,
         cors,
       )
+    }
+
+    if (url.pathname === '/reprice' && request.method === 'POST') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+      if (!allowRequest(ip)) return json({ error: 'Rate limit exceeded. Try again in a minute.' }, 429, cors)
+      const body = (await request.json().catch(() => null)) as { identification?: CardAnalysis['identification'] } | null
+      if (!body?.identification) return json({ error: 'Missing identification' }, 400, cors)
+      if (!env.XAI_API_KEY) return json({ error: 'Worker is missing XAI_API_KEY' }, 500, cors)
+      try {
+        const comps = await fetchVariantComps(
+          {
+            apiKey: env.XAI_API_KEY,
+            researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
+          },
+          cardQuery(body.identification),
+        )
+        return json({ comps }, 200, cors)
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'Reprice failed' }, 502, cors)
+      }
     }
 
     if (url.pathname === '/analyze' && request.method === 'POST') {

@@ -4,6 +4,7 @@ import {
   GRADED_COMPS_JSON_SCHEMA,
   IDENTIFY_JSON_SCHEMA,
   RAW_COMPS_JSON_SCHEMA,
+  REPRICE_JSON_SCHEMA,
   cardAnalysisSchema,
   priceCompSchema,
   HELD_PRICE_JSON_SCHEMA,
@@ -77,6 +78,7 @@ export async function runPipeline(
 
   emit({ type: 'stage', stage: 'identifying', label: 'Identifying' })
   const identified = await identifyCard(input, hint)
+  identified.card = normalizeTraits(identified.card)
   timings.identify = identified.ms
   emit({
     type: 'identified',
@@ -98,7 +100,13 @@ export async function runPipeline(
     timings.held = held.ms
     emit({ type: 'partial', comps: heldPartial(identified.card, held.comp) })
     emit({ type: 'stage', stage: 'calculating', label: 'Calculating' })
-    const identification = { ...checklist.card, slabbed: true, grader: identified.card.grader, grade: identified.card.grade, certNumber: identified.card.certNumber }
+    const identification = {
+      ...keepTraits(checklist.card, identified.card),
+      slabbed: true,
+      grader: identified.card.grader,
+      grade: identified.card.grade,
+      certNumber: identified.card.certNumber,
+    }
     const analysis = baseAnalysis(identification, {
       raw: UNAVAILABLE_COMP,
       psa9: identified.card.grader === 'PSA' && identified.card.grade === '9' ? held.comp : UNAVAILABLE_COMP,
@@ -129,7 +137,7 @@ export async function runPipeline(
   emit({ type: 'partial', comps: { psa9: graded.psa9, psa10: graded.psa10 } })
   emit({ type: 'stage', stage: 'calculating', label: 'Calculating' })
 
-  const identification = checklist.card
+  const identification = keepTraits(checklist.card, identified.card)
   const analysis: CardAnalysis = {
     identification,
     psaEntryString: '',
@@ -212,7 +220,7 @@ async function verifyChecklist(
     })
     const { checklistUrl, notes, ...identification } = result.data
     return {
-      card: identification,
+      card: keepTraits(identification, card),
       url: checklistUrl,
       notes,
       citations: result.citations,
@@ -231,10 +239,59 @@ async function verifyChecklist(
   }
 }
 
+function normalizeTraits(card: CardAnalysis['identification']): CardAnalysis['identification'] {
+  const printRun = card.printRun || (card.serial?.includes('/') ? `/${card.serial.split('/').pop()}` : card.printRun)
+  let officialParallel = card.officialParallel
+  if (card.isAuto && !/\bauto/i.test(`${card.subsetInsert ?? ''} ${officialParallel ?? ''}`)) {
+    officialParallel = [officialParallel, 'Auto'].filter(Boolean).join(' ')
+  }
+  if (card.isRelic && !/\b(patch|relic|memorabilia)\b/i.test(`${card.subsetInsert ?? ''} ${officialParallel ?? ''}`)) {
+    officialParallel = [officialParallel, card.relicType === 'patch' ? 'Patch' : 'Relic'].filter(Boolean).join(' ')
+  }
+  return { ...card, printRun: printRun ?? null, officialParallel }
+}
+
+function keepTraits(
+  next: CardAnalysis['identification'],
+  previous: CardAnalysis['identification'],
+): CardAnalysis['identification'] {
+  return normalizeTraits({
+    ...next,
+    isAuto: Boolean(next.isAuto || previous.isAuto),
+    autoType: next.autoType ?? previous.autoType ?? null,
+    isRelic: Boolean(next.isRelic || previous.isRelic),
+    relicType: next.relicType ?? previous.relicType ?? null,
+    serial: next.serial ?? previous.serial ?? null,
+    variants: next.variants?.length ? next.variants : previous.variants ?? [],
+  })
+}
+
 export function heldGradeLabel(card: { slabbed?: boolean; grader?: string | null; grade?: string | null }): string {
   if (!card.slabbed) return 'Raw'
   const grader = card.grader && card.grader !== 'other' ? card.grader : 'Graded'
   return `${grader} ${card.grade ?? ''}`.trim()
+}
+
+const repriceSchema = z.object({
+  raw: priceCompSchema,
+  psa9: priceCompSchema,
+  psa10: priceCompSchema,
+  confidence: z.enum(['high', 'medium', 'low']),
+  sourceUrls: z.array(z.string()),
+  marketNotes: z.array(z.string()),
+})
+
+export async function fetchVariantComps(input: Pick<PipelineInput, 'apiKey' | 'researchModel'>, query: string) {
+  const result = await callStructured({
+    apiKey: input.apiKey,
+    model: input.researchModel,
+    system: `Search live sold listings for this exact card. Return raw, PSA 9, and PSA 10 prices in one JSON object. Use eBay sold listings, 130point, PriceCharting, and PSA Auction Prices. Never use memorized prices. If the query includes Auto, Patch, or Relic, use only those autograph or memorabilia comps, never the non-auto parallel.`,
+    text: `Price this exact card, raw and graded: ${query}`,
+    search: true,
+    format: { name: 'reprice', schema: REPRICE_JSON_SCHEMA },
+    schema: repriceSchema,
+  })
+  return result.data
 }
 
 export async function fetchHeldPrice(input: Pick<PipelineInput, 'apiKey' | 'researchModel'>, query: string, gradeLabel: string) {
@@ -242,7 +299,7 @@ export async function fetchHeldPrice(input: Pick<PipelineInput, 'apiKey' | 'rese
     const result = await callStructured({
       apiKey: input.apiKey,
       model: input.researchModel,
-      system: `Search live sold listings for this exact card in grade ${gradeLabel} only. Use eBay sold listings, 130point, PriceCharting, and Card Ladder if available. Never use memorized prices. Do not look up other grades. Return the average sold price for ${gradeLabel}.`,
+      system: `Search live sold listings for this exact card in grade ${gradeLabel} only. Use eBay sold listings, 130point, PriceCharting, and Card Ladder if available. Never use memorized prices. Do not look up other grades. If the query includes Auto, Patch, or Relic, use only those autograph or memorabilia comps, never the non-auto parallel. Return the average sold price for ${gradeLabel}.`,
       text: `Find live ${gradeLabel} sold comps for: ${query} ${gradeLabel}`,
       search: true,
       format: { name: 'held_price', schema: HELD_PRICE_JSON_SCHEMA },

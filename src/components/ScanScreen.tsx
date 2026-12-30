@@ -1,0 +1,339 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Flashlight, HelpCircle, Pencil, Search, X, Zap } from 'lucide-react'
+import { marketPrice } from '../lib/collection'
+import { captureVideoFrame, languageBadge, openRearCamera, setTorch, setZoom, shutterFeedback, stopCamera } from '../lib/liveCamera'
+import { ensureCameraPermission } from '../lib/native'
+import { formatMoney } from '../lib/roi'
+import type { QueueCard, RawCondition } from '../types'
+import { TraitBadges } from './TraitBadges'
+
+const SHORT_CONDITIONS: Array<{ value: RawCondition | 'graded'; label: string }> = [
+  { value: 'nm', label: 'NM' },
+  { value: 'lp', label: 'LP' },
+  { value: 'mp', label: 'MP' },
+  { value: 'hp', label: 'HP' },
+  { value: 'dmg', label: 'DMG' },
+  { value: 'graded', label: 'Switch to Graded' },
+]
+
+export function ScanScreen({
+  cards,
+  slabMode,
+  fastMode,
+  onSlabMode,
+  onFastMode,
+  onCapture,
+  onFallback,
+  onClose,
+  onSearch,
+  onReview,
+  onEdit,
+  onRemove,
+  onCondition,
+  onGraded,
+  onQuantity,
+  onSolds,
+  onVariant,
+}: {
+  cards: QueueCard[]
+  slabMode: boolean
+  fastMode: boolean
+  onSlabMode: (value: boolean) => void
+  onFastMode: (value: boolean) => void
+  onCapture: (frame: Blob) => void
+  onFallback: () => void
+  onClose: () => void
+  onSearch: () => void
+  onReview: () => void
+  onEdit: (id: string) => void
+  onRemove: (id: string) => void
+  onCondition: (id: string, condition: RawCondition) => void
+  onGraded: (id: string) => void
+  onQuantity: (id: string, quantity: number) => void
+  onSolds: (id: string) => void
+  onVariant: (id: string) => void
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const capturing = useRef(false)
+  const touchX = useRef<number | null>(null)
+  const newestId = useRef<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [frameFlash, setFrameFlash] = useState(false)
+  const [torch, setTorchOn] = useState(false)
+  const [zoom, setZoomLevel] = useState(1)
+  const [help, setHelp] = useState(false)
+  const [index, setIndex] = useState(0)
+  const [flight, setFlight] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void ensureCameraPermission()
+      .then(() => openRearCamera())
+      .then(async (stream) => {
+        if (cancelled) {
+          stopCamera(stream)
+          return
+        }
+        streamRef.current = stream
+        const video = videoRef.current
+        if (!video) return
+        video.srcObject = stream
+        await video.play()
+        if (!cancelled) setReady(true)
+      })
+      .catch(() => {
+        if (!cancelled) setError('Live camera unavailable')
+      })
+    return () => {
+      cancelled = true
+      stopCamera(streamRef.current)
+      streamRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const newest = cards[0]?.id ?? null
+    if (newest && newest !== newestId.current) {
+      newestId.current = newest
+      setIndex(0)
+      return
+    }
+    setIndex((current) => Math.min(current, Math.max(0, cards.length - 1)))
+  }, [cards])
+
+  async function snap() {
+    const video = videoRef.current
+    if (!video || !ready || capturing.current) return
+    capturing.current = true
+    try {
+      const frame = await captureVideoFrame(video)
+      const url = URL.createObjectURL(frame)
+      setFrameFlash(true)
+      setFlight(url)
+      window.setTimeout(() => setFrameFlash(false), 140)
+      window.setTimeout(() => {
+        URL.revokeObjectURL(url)
+        setFlight(null)
+      }, 520)
+      void shutterFeedback()
+      onCapture(frame)
+    } finally {
+      capturing.current = false
+    }
+  }
+
+  const total = cards.reduce((sum, card) => sum + (marketPrice(card) ?? 0) * card.quantity, 0)
+  const current = cards[index] ?? null
+
+  return (
+    <div className="fixed inset-0 z-40 bg-[#0b1220] text-white">
+      <div className="relative h-[70dvh] overflow-hidden bg-black" onClick={() => void snap()}>
+        <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className={`h-[58%] w-[62%] rounded-[22px] border-[3px] ${frameFlash ? 'border-white' : 'border-emerald-400'} shadow-[0_0_0_999px_rgba(2,6,23,0.28)]`} />
+        </div>
+        <p className="pointer-events-none absolute left-1/2 top-[62%] -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs text-white">
+          Fill frame with card, then tap to scan
+        </p>
+        {flight ? <img src={flight} alt="" className="scan-flight pointer-events-none absolute left-1/2 top-[36%] h-28 w-20 rounded-xl object-cover" /> : null}
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 safe-top" onClick={(event) => event.stopPropagation()}>
+          <button type="button" onClick={onClose} aria-label="Close scanner" className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45">
+            <X size={20} />
+          </button>
+          <button type="button" onClick={onSearch} aria-label="Manual lookup" className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45">
+            <Search size={18} />
+          </button>
+        </div>
+        <div className="absolute inset-x-0 bottom-3 flex justify-center gap-2 px-3" onClick={(event) => event.stopPropagation()}>
+          <Pill active={slabMode} label="Slab" onClick={() => onSlabMode(!slabMode)} />
+          <Pill active={fastMode} label="Fast" icon={<Zap size={12} />} onClick={() => onFastMode(!fastMode)} />
+          <Pill
+            active={torch}
+            label=""
+            icon={<Flashlight size={14} />}
+            onClick={() => {
+              const next = !torch
+              void setTorch(streamRef.current, next).then((ok) => setTorchOn(ok ? next : false))
+            }}
+          />
+          <Pill
+            active={zoom > 1}
+            label={`${zoom}x`}
+            onClick={() => {
+              const next = zoom >= 2 ? 1 : 2
+              void setZoom(streamRef.current, next).then(setZoomLevel)
+            }}
+          />
+          <Pill active={help} label="" icon={<HelpCircle size={14} />} onClick={() => setHelp((value) => !value)} />
+        </div>
+        {help ? (
+          <p className="absolute inset-x-6 top-20 rounded-2xl bg-black/70 p-3 text-sm text-slate-100" onClick={(event) => event.stopPropagation()}>
+            Tap the card to scan and keep going. Results fill in below while pricing runs. Use search to correct a match.
+          </p>
+        ) : null}
+        {error ? (
+          <div className="absolute inset-x-6 top-24 rounded-2xl bg-black/75 p-3 text-center text-sm" onClick={(event) => event.stopPropagation()}>
+            <p>{error}</p>
+            <button type="button" onClick={onFallback} className="mt-2 h-10 w-full rounded-xl bg-teal-300 text-sm font-semibold text-slate-950">
+              Use photo picker
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <section className="flex h-[30dvh] flex-col rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
+        <div className="flex items-center justify-between">
+          <p className="text-lg font-semibold">Total {formatMoney(total, 2)}</p>
+          <button
+            type="button"
+            disabled={!cards.length}
+            onClick={onReview}
+            className="h-10 rounded-full bg-teal-300 px-4 text-sm font-semibold text-slate-950 disabled:opacity-40"
+          >
+            Review {cards.length} →
+          </button>
+        </div>
+        {!current ? (
+          <p className="flex flex-1 items-center justify-center text-sm text-slate-400">Scan to begin</p>
+        ) : (
+          <div
+            className="mt-2 min-h-0 flex-1"
+            onTouchStart={(event) => {
+              touchX.current = event.changedTouches[0]?.clientX ?? null
+            }}
+            onTouchEnd={(event) => {
+              const start = touchX.current
+              const end = event.changedTouches[0]?.clientX
+              touchX.current = null
+              if (start == null || end == null) return
+              if (end - start > 40) setIndex((value) => Math.max(0, value - 1))
+              if (start - end > 40) setIndex((value) => Math.min(cards.length - 1, value + 1))
+            }}
+          >
+            <ScanResult
+              card={current}
+              fastMode={fastMode}
+              onEdit={() => onEdit(current.id)}
+              onRemove={() => onRemove(current.id)}
+              onCondition={(condition) => onCondition(current.id, condition)}
+              onGraded={() => onGraded(current.id)}
+              onQuantity={(quantity) => onQuantity(current.id, quantity)}
+              onSolds={() => onSolds(current.id)}
+              onVariant={() => onVariant(current.id)}
+            />
+            <div className="mt-2 flex justify-center gap-1">
+              {cards.map((card, cardIndex) => (
+                <button
+                  key={card.id}
+                  type="button"
+                  aria-label={`Scan ${cardIndex + 1}`}
+                  onClick={() => setIndex(cardIndex)}
+                  className={`h-1.5 w-1.5 rounded-full ${cardIndex === index ? 'bg-teal-300' : 'bg-white/25'}`}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function ScanResult({
+  card,
+  fastMode,
+  onEdit,
+  onRemove,
+  onCondition,
+  onGraded,
+  onQuantity,
+  onSolds,
+  onVariant,
+}: {
+  card: QueueCard
+  fastMode: boolean
+  onEdit: () => void
+  onRemove: () => void
+  onCondition: (condition: RawCondition) => void
+  onGraded: () => void
+  onQuantity: (quantity: number) => void
+  onSolds: () => void
+  onVariant: () => void
+}) {
+  const id = card.analysis?.identification ?? card.previewIdentification
+  const pending = !id && (card.status === 'queued' || card.status === 'analyzing')
+  if (pending) {
+    return (
+      <div className="flex gap-3">
+        <div className="skeleton h-[88px] w-[62px] rounded-xl" />
+        <div className="flex-1 space-y-2 pt-1">
+          <div className="skeleton h-3 w-2/3 rounded" />
+          <div className="skeleton h-4 w-1/2 rounded" />
+          <div className="skeleton h-3 w-1/3 rounded" />
+        </div>
+      </div>
+    )
+  }
+
+  const header = id ? `#${id.cardNumber || '—'} ${id.setName}` : card.stageLabel || 'Looking up card'
+  const name = id?.playerOrPokemon || card.previewName || (fastMode ? 'Identified' : 'Pricing')
+  return (
+    <div className="flex gap-3">
+      <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
+        {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{languageBadge(id?.language)}</span>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-2">
+          <button type="button" onClick={onVariant} className="truncate text-left text-xs text-teal-200">{header} · {id?.officialParallel || 'Base'}{id?.isAuto ? ' Auto' : ''}</button>
+          <div className="flex gap-1">
+            <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
+            <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <p className="truncate text-sm font-semibold">{name}</p>
+          <TraitBadges card={id} />
+        </div>
+        <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
+        <div className="mt-2 flex items-center gap-2">
+          <select
+            value={card.holdingKind === 'raw' ? card.condition : 'graded'}
+            onChange={(event) => {
+              if (event.target.value === 'graded') onGraded()
+              else onCondition(event.target.value as RawCondition)
+            }}
+            className="h-8 rounded-full border border-white/10 bg-[#1e293b] px-2 text-xs"
+          >
+            {SHORT_CONDITIONS.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => onQuantity(Math.max(1, card.quantity - 1))} className="h-8 w-8 rounded-full bg-white/5">−</button>
+            <span className="w-4 text-center text-xs">{card.quantity}</span>
+            <button type="button" onClick={() => onQuantity(card.quantity + 1)} className="h-8 w-8 rounded-full bg-white/5">+</button>
+          </div>
+          <button type="button" onClick={onSolds} className="h-8 rounded-full border border-orange-400 px-2 text-xs font-semibold text-orange-300">
+            Recent Solds
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Pill({ active, label, icon, onClick }: { active: boolean; label: string; icon?: ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex h-9 items-center gap-1 rounded-full px-3 text-xs font-semibold ${active ? 'bg-teal-300 text-slate-950' : 'bg-black/55 text-white'}`}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+}

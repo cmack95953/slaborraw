@@ -19,21 +19,38 @@ Return JSON only:
   "slabbed": false,
   "grader": null,
   "grade": null,
-  "certNumber": null
+  "certNumber": null,
+  "isAuto": false,
+  "autoType": null,
+  "isRelic": false,
+  "relicType": null,
+  "serial": null,
+  "variants": []
 }
 
 sportOrCategory must be one of Baseball, Football, Basketball, Hockey, Soccer, Pokemon, Other.
 Use the printed set and parallel names when visible. If a serial is visible, printRun is the denominator only, like "/25", never "01/25".
 Pokemon: include card number like "223/197", rarity/art type, and language.
-If the photo shows a graded slab, read the label only: slabbed true, grader PSA/BGS/SGC/CGC/TAG/other, grade normalized to the number such as "10" or "9.5", and certNumber if legible. Do not guess a grade for a raw card. Raw cards stay slabbed false with grader, grade, and certNumber null.`
+If the photo shows a graded slab, read the label only: slabbed true, grader PSA/BGS/SGC/CGC/TAG/other, grade normalized to the number such as "10" or "9.5", and certNumber if legible. Do not guess a grade for a raw card. Raw cards stay slabbed false with grader, grade, and certNumber null.
+
+Look carefully for an autograph, relic, patch, and serial stamp. A colored parallel with a visible signature is an autograph card, not the plain parallel.
+- isAuto true only when a signature is visible, whether the autograph is on-card or on a sticker. autoType may be null. Do not treat on-card versus sticker as different cards.
+- isRelic true when a memorabilia swatch, patch, or relic window is visible. relicType is "patch", "relic", or "memorabilia". Otherwise isRelic false and relicType null.
+- serial is the printed serial if visible, like "12/25". Also set printRun to the denominator, like "/25".
+- If the autograph belongs to a named checklist subset, put that official subset in subsetInsert, for example "Best Performers Autographs". Always include Auto in officialParallel or subsetInsert when isAuto is true.
+Pokemon: set isAuto true only for a real signature or a signed/staff-signed card. Do not treat the illustrator credit, copyright line, set logo, or a normal stamp as an autograph. A staff promo stamp is not an autograph unless a signature is also visible.
+variants is a short list of the other official parallels or finishes for this same card number, up to 8. Sports examples: "Orange Refractor /25", "Orange Geometric Refractor /25", "Refractor", "Gold /50". Pokemon examples: "Holo", "Reverse Holo", and other reverse patterns when they exist. Each item is {"label":"Orange Refractor /25","officialParallel":"Orange Refractor","printRun":"/25","subsetInsert":null}. Include the current variant in the list.`
 
 export const CHECKLIST_PROMPT = `Verify this trading card against a live official checklist. Use web search. Prefer Topps, Panini, Bowman, Upper Deck, Beckett, Cardboard Connection, Checklist Insider, TCDB, PSA catalog, Bulbapedia, pokemon.com, or Serebii.
 
 Replace hobby nicknames with official checklist names. Examples: "Chrome Rookies Etch Variation Orange /25" not "Shattered Glass"; "Canasite /75" not "Purple".
+If the card is an autograph, match the official auto checklist name, including a separate autograph subset and card number when the auto is not the base parallel. Keep isAuto, isRelic, relicType, serial, and variants. Do not drop Auto from the official name.
 
 Return JSON only with the same identification fields as the input, corrected if needed, plus "checklistUrl" and "notes" (array of short strings). Do not price the card. Do not grade condition.`
 
 export const RAW_COMPS_PROMPT = `Search live sold listings for the RAW / ungraded price of this exact card. Use eBay sold listings, 130point, and PriceCharting. Never use memorized prices.
+
+If the card is an autograph, relic, or patch, use only comps for that autograph or memorabilia card. Never use the non-auto or non-relic parallel. Search queries must include Auto, Patch, or Relic when those traits are present.
 
 Return JSON only:
 {
@@ -48,6 +65,7 @@ Return JSON only:
 sourceTag is "exact" only when recent sold comps exist for this exact card. Otherwise estimate and set sourceTag to "estimated" with estimationMethod.`
 
 export const GRADED_COMPS_PROMPT = `Search live sold listings for PSA 9 and PSA 10 prices of this exact card. Use eBay sold listings, 130point, PriceCharting, and PSA Auction Prices. Never use memorized prices.
+If the card is an autograph, relic, or patch, use only graded comps for that autograph or memorabilia card. Never use the non-auto or non-relic parallel.
 
 If exact graded sales are missing, especially for low-numbered cards (/5 /10 /25 /50) or brand-new releases:
 1. Use exact raw sales times realistic multipliers (~1.1-1.3x PSA 9, ~2.5-4x PSA 10, varying by sport/Pokemon/era).
@@ -75,6 +93,9 @@ export function cardQuery(card: {
   cardNumber?: string
   printRun?: string | null
   language?: string | null
+  isAuto?: boolean
+  isRelic?: boolean
+  relicType?: string | null
 }): string {
   return [
     card.year,
@@ -83,6 +104,12 @@ export function cardQuery(card: {
     card.subsetInsert,
     card.playerOrPokemon,
     card.officialParallel,
+    card.isAuto && !/\bauto/i.test(`${card.subsetInsert ?? ''} ${card.officialParallel ?? ''}`) ? 'Auto' : '',
+    card.isRelic && !/\b(patch|relic|memorabilia)\b/i.test(`${card.subsetInsert ?? ''} ${card.officialParallel ?? ''}`)
+      ? card.relicType === 'patch'
+        ? 'Patch'
+        : 'Relic'
+      : '',
     card.cardNumber ? `#${card.cardNumber.replace(/^#/, '')}` : '',
     card.printRun,
     card.language && card.language.toLowerCase() !== 'english' ? card.language : '',

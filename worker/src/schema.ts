@@ -39,6 +39,17 @@ export const cardAnalysisSchema = z.object({
     grader: z.enum(['PSA', 'BGS', 'SGC', 'CGC', 'TAG', 'other']).nullable().default(null),
     grade: z.string().nullable().default(null),
     certNumber: z.string().nullable().default(null),
+    isAuto: z.boolean().default(false),
+    autoType: z.enum(['on-card', 'sticker']).nullable().default(null),
+    isRelic: z.boolean().default(false),
+    relicType: z.enum(['patch', 'relic', 'memorabilia']).nullable().default(null),
+    serial: z.string().nullable().default(null),
+    variants: z.array(z.object({
+      label: z.string(),
+      officialParallel: z.string().nullable(),
+      printRun: z.string().nullable(),
+      subsetInsert: z.string().nullable(),
+    })).default([]),
   }),
   psaEntryString: z.string(),
   psaManual: z.object({
@@ -101,6 +112,12 @@ export const IDENTIFY_JSON_SCHEMA = {
     'grader',
     'grade',
     'certNumber',
+    'isAuto',
+    'autoType',
+    'isRelic',
+    'relicType',
+    'serial',
+    'variants',
   ],
   properties: {
     year: { type: 'string' },
@@ -124,6 +141,25 @@ export const IDENTIFY_JSON_SCHEMA = {
     grader: { type: ['string', 'null'], enum: ['PSA', 'BGS', 'SGC', 'CGC', 'TAG', 'other', null] },
     grade: { type: ['string', 'null'] },
     certNumber: { type: ['string', 'null'] },
+    isAuto: { type: 'boolean' },
+    autoType: { type: ['string', 'null'], enum: ['on-card', 'sticker', null] },
+    isRelic: { type: 'boolean' },
+    relicType: { type: ['string', 'null'], enum: ['patch', 'relic', 'memorabilia', null] },
+    serial: { type: ['string', 'null'] },
+    variants: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['label', 'officialParallel', 'printRun', 'subsetInsert'],
+        properties: {
+          label: { type: 'string' },
+          officialParallel: { type: ['string', 'null'] },
+          printRun: { type: ['string', 'null'] },
+          subsetInsert: { type: ['string', 'null'] },
+        },
+      },
+    },
   },
 } as const
 
@@ -149,6 +185,20 @@ export const HELD_PRICE_JSON_SCHEMA = {
     estimationMethod: { type: ['string', 'null'] },
     sourceUrls: { type: 'array', items: { type: 'string' } },
     notes: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
+export const REPRICE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['raw', 'psa9', 'psa10', 'confidence', 'sourceUrls', 'marketNotes'],
+  properties: {
+    raw: PRICE_COMP_JSON_SCHEMA,
+    psa9: PRICE_COMP_JSON_SCHEMA,
+    psa10: PRICE_COMP_JSON_SCHEMA,
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    sourceUrls: { type: 'array', items: { type: 'string' } },
+    marketNotes: { type: 'array', items: { type: 'string' } },
   },
 } as const
 

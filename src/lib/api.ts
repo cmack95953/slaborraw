@@ -33,6 +33,20 @@ export async function verifyPasscode(passcode: string): Promise<'ok' | 'unauthor
   }
 }
 
+export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps']> {
+  const response = await fetch(`${API_URL}/reprice`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      [PASSCODE_HEADER]: passcode,
+    },
+    body: JSON.stringify({ identification }),
+  })
+  const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps']; error?: string } | null
+  if (!response.ok || !data?.comps) throw new ApiError(data?.error || 'Reprice failed', response.status)
+  return data.comps
+}
+
 export async function analyzeCard(
   passcode: string,
   payload: AnalyzeRequest & { cacheKey?: string },

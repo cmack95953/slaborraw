@@ -3,7 +3,7 @@ import type { HoldingKind, QueueCard } from '../types'
 export function cardCollectionKey(card: QueueCard): string | null {
   const id = card.analysis?.identification
   if (!id) return null
-  return [id.year, id.setName, id.cardNumber, id.playerOrPokemon, id.officialParallel, id.printRun, id.language]
+  return [id.year, id.setName, id.cardNumber, id.playerOrPokemon, id.officialParallel, id.printRun, id.language, id.isAuto ? 'auto' : '', id.isRelic ? id.relicType || 'relic' : '']
     .map((part) => (part ?? '').trim().toLowerCase())
     .join('|')
 }
@@ -50,7 +50,25 @@ export function withCollectionDefaults(card: QueueCard): QueueCard {
     pricePoints: card.pricePoints ?? [],
     needsPriceRefresh: card.needsPriceRefresh ?? false,
     collectionKey: card.collectionKey ?? cardCollectionKey(card),
+    condition: card.condition ?? 'nm',
+    lotName: card.lotName ?? null,
+    addedToCollection: card.addedToCollection ?? false,
   }
+}
+
+export function marketPrice(card: QueueCard): number | null {
+  if (card.analysis?.identification.slabbed || card.holdingKind !== 'raw') {
+    return priceForHolding(card) ?? card.heldPrice
+  }
+  return card.analysis?.comps.raw.average ?? card.previewComps?.raw?.average ?? card.heldPrice
+}
+
+export const CONDITION_LABELS: Record<QueueCard['condition'], string> = {
+  nm: 'Near Mint',
+  lp: 'Lightly Played',
+  mp: 'Moderately Played',
+  hp: 'Heavily Played',
+  dmg: 'Damaged',
 }
 
 export function holdingFromChoice(kind: HoldingKind, label: string): { holdingKind: HoldingKind; holdingLabel: string } {

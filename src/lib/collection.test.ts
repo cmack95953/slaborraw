@@ -27,6 +27,9 @@ function card(partial: Partial<QueueCard>): QueueCard {
     pricePoints: [],
     needsPriceRefresh: false,
     collectionKey: null,
+    condition: 'nm',
+    lotName: null,
+    addedToCollection: false,
     ...partial,
   }
 }

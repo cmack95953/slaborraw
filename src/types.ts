@@ -38,6 +38,19 @@ export interface CardIdentification {
   grader: 'PSA' | 'BGS' | 'SGC' | 'CGC' | 'TAG' | 'other' | null
   grade: string | null
   certNumber: string | null
+  isAuto?: boolean
+  autoType?: 'on-card' | 'sticker' | null
+  isRelic?: boolean
+  relicType?: 'patch' | 'relic' | 'memorabilia' | null
+  serial?: string | null
+  variants?: CardVariant[]
+}
+
+export interface CardVariant {
+  label: string
+  officialParallel: string | null
+  printRun: string | null
+  subsetInsert: string | null
 }
 
 export interface PsaManualFields {
@@ -93,6 +106,8 @@ export interface VerdictResult {
 
 export type HoldingKind = 'raw' | 'psa10' | 'psa9' | 'psa8' | 'other'
 
+export type RawCondition = 'nm' | 'lp' | 'mp' | 'hp' | 'dmg'
+
 export interface PricePoint {
   day: string
   value: number
@@ -122,6 +137,9 @@ export interface QueueCard {
   pricePoints: PricePoint[]
   needsPriceRefresh: boolean
   collectionKey: string | null
+  condition: RawCondition
+  lotName: string | null
+  addedToCollection: boolean
 }
 
 export interface AnalyzeRequest {

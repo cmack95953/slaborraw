@@ -198,6 +198,9 @@ function blankCard(partial: Partial<QueueCard> & Pick<QueueCard, 'id' | 'status'
     pricePoints: [],
     needsPriceRefresh: false,
     collectionKey: null,
+    condition: 'nm',
+    lotName: null,
+    addedToCollection: false,
     ...partial,
   }
 }

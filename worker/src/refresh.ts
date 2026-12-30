@@ -16,6 +16,9 @@ interface StoredCard {
       playerOrPokemon?: string
       officialParallel?: string | null
       printRun?: string | null
+      isAuto?: boolean
+      isRelic?: boolean
+      relicType?: string | null
       slabbed?: boolean
       grader?: string | null
       grade?: string | null
@@ -55,7 +58,16 @@ export async function refreshStoredCard(env: RefreshEnv, keyHash: string, record
 
   const id = card.analysis.identification
   const gradeLabel = card.holdingLabel || heldGradeLabel(id)
-  const query = [id.year, id.setName, id.playerOrPokemon, id.officialParallel, id.cardNumber, id.printRun]
+  const query = [
+    id.year,
+    id.setName,
+    id.playerOrPokemon,
+    id.officialParallel,
+    id.isAuto ? 'Auto' : '',
+    id.isRelic ? (id.relicType === 'patch' ? 'Patch' : 'Relic') : '',
+    id.cardNumber,
+    id.printRun,
+  ]
     .filter(Boolean)
     .join(' ')
   const result = await fetchHeldPrice(

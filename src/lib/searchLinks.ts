@@ -1,4 +1,5 @@
 import type { CardIdentification } from '../types'
+import { traitWords } from './cardTraits'
 import { normalizePrintRun, normalizeYear } from './psaFormatter'
 
 export type SaleGrade = 'raw' | 'psa9' | 'psa10'
@@ -11,6 +12,7 @@ export function tightCardQuery(card: CardIdentification): string {
     card.setName,
     card.playerOrPokemon,
     card.officialParallel,
+    ...traitWords(card),
     number,
     printRun,
     card.language && card.language.toLowerCase() !== 'english' ? card.language : '',

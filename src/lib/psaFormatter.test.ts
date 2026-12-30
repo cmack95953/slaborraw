@@ -75,6 +75,11 @@ describe('formatPsaEntryString', () => {
     expect(stripIndividualSerial('Charizard ex 223/197')).toBe('Charizard ex 223/197')
   })
 
+  it('adds Auto to the PSA variety for an autograph', () => {
+    expect(formatPsaEntryString({ ...base, officialParallel: 'Orange Refractor', isAuto: true })).toContain('Auto')
+    expect(formatPsaManualFields({ ...base, officialParallel: 'Orange Refractor', isAuto: true }).playerVariety).toContain('Auto')
+  })
+
   it('fills PSA manual entry fields', () => {
     expect(formatPsaManualFields(base)).toEqual({
       year: '2021',

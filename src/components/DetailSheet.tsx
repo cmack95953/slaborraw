@@ -8,6 +8,7 @@ import { updatedLabel } from '../lib/relativeTime'
 import type { HoldingKind, QueueCard, RoiSettings } from '../types'
 import { PriceTile } from './PriceTile'
 import { Sheet } from './Sheet'
+import { TraitBadges } from './TraitBadges'
 import { VerdictBadge } from './VerdictBadge'
 
 export function DetailSheet({
@@ -20,6 +21,7 @@ export function DetailSheet({
   onRefreshPrice,
   refreshingPrice,
   onRemove,
+  onVariant,
 }: {
   card: QueueCard | null
   settings: RoiSettings
@@ -30,6 +32,7 @@ export function DetailSheet({
   onRefreshPrice?: () => void
   refreshingPrice?: boolean
   onRemove?: () => void
+  onVariant?: () => void
 }) {
   const analysis = card?.analysis ?? null
   const roi = analysis ? computeRoi(analysis, settings) : null
@@ -83,6 +86,14 @@ export function DetailSheet({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {analysis ? (
+        <button type="button" onClick={onVariant} className="mb-3 flex items-center gap-2 text-sm text-teal-200">
+          {analysis.identification.officialParallel || analysis.identification.subsetInsert || 'Base'}
+          {analysis.identification.printRun ? ` ${analysis.identification.printRun}` : ''}
+          {analysis.identification.isAuto ? ' Auto' : ''}
+          <TraitBadges card={analysis.identification} />
+        </button>
       ) : null}
       {analysis?.identification.slabbed ? (
         <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-200">Already graded. Collection value is the held grade price.</p>

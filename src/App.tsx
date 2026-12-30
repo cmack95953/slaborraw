@@ -1,13 +1,15 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Camera, Download, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Download, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
 import { CardTile } from './components/CardTile'
 import { CollectionPanel } from './components/CollectionPanel'
+import { ManualSearch } from './components/ManualSearch'
+import { ReviewScans } from './components/ReviewScans'
+import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, isDemoQuery, verifyPasscode } from './lib/api'
+import { analyzeCard, isDemoQuery, repriceCard, verifyPasscode } from './lib/api'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
-import { captureNativePhoto, isNativeApp } from './lib/native'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
 import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory, refreshRemotePrice } from './lib/sync'
 import { ensureSyncKey, saveSyncKey } from './lib/syncKey'
@@ -18,11 +20,12 @@ import { downloadText, psaExportLines, queueToCsv } from './lib/export'
 import { computeRoi, formatMoney } from './lib/roi'
 import { computeVerdict } from './lib/verdict'
 import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings } from './lib/storage'
-import type { QueueCard, RoiSettings } from './types'
+import type { CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((mod) => ({ default: mod.SettingsSheet })))
 const PriceSheet = lazy(() => import('./components/PriceSheet').then((mod) => ({ default: mod.PriceSheet })))
+const VariantPicker = lazy(() => import('./components/VariantPicker').then((mod) => ({ default: mod.VariantPicker })))
 
 export default function App() {
   const demoQuery = isDemoQuery()
@@ -41,15 +44,19 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [tableView, setTableView] = useState(false)
-  const [frontBack, setFrontBack] = useState(false)
+  const frontBack = false
   const [toast, setToast] = useState<string | null>(null)
   const [addBackId, setAddBackId] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshDone, setRefreshDone] = useState(0)
   const [refreshTotal, setRefreshTotal] = useState(0)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
+  const [slabMode, setSlabMode] = useState(false)
+  const [fastMode, setFastMode] = useState(true)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [searchTarget, setSearchTarget] = useState<string | 'new' | null>(null)
+  const [variantId, setVariantId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const backRef = useRef<HTMLInputElement>(null)
   const queueRef = useRef<QueueCard[]>([])
   const historyRef = useRef<QueueCard[]>([])
   const refreshAbort = useRef<AbortController | null>(null)
@@ -156,7 +163,7 @@ export default function App() {
       )
       const finished = { ...card, status: 'done' as const, analysis, error: null, stage: null, stageLabel: null, previewName: analysis.identification.playerOrPokemon }
       patch(card.id, finished)
-      void rememberHistory(finished)
+      if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Analysis failed'
       if (message === 'Passcode rejected') {
@@ -170,20 +177,6 @@ export default function App() {
 
   function patch(id: string, update: Partial<QueueCard>) {
     setQueue((current) => current.map((card) => (card.id === id ? { ...card, ...update } : card)))
-  }
-
-  async function snapPhoto(asBack = false) {
-    if (isNativeApp()) {
-      try {
-        const photo = await captureNativePhoto()
-        if (photo) await handleFiles([photo], asBack)
-      } catch {
-        flash('Camera cancelled')
-      }
-      return
-    }
-    if (asBack) backRef.current?.click()
-    else fileRef.current?.click()
   }
 
   async function handleFiles(files: FileList | Blob[] | null, asBack = false) {
@@ -429,17 +422,120 @@ export default function App() {
     flash(`Copied ${lines.length} PSA ${lines.length === 1 ? 'entry' : 'entries'}`)
   }
 
-  const pendingCount = useMemo(
-    () => queue.filter((card) => card.status === 'queued' || card.status === 'analyzing').length,
-    [queue],
-  )
-
   if (!unlocked) {
     return <PasscodeScreen busy={authBusy} error={authError} onSubmit={(value) => void handleUnlock(value)} onDemo={enterDemo} />
   }
 
+  const scanCards = queue.filter((card) => card.images.length || card.textOnly || card.analysis)
+
+  async function applyVariant(id: string, variant: CardVariant, isAuto: boolean) {
+    const current = queue.find((card) => card.id === id) ?? history.find((card) => card.id === id)
+    const identification = current?.analysis?.identification ?? current?.previewIdentification
+    if (!current || !identification) return
+    const nextId = {
+      ...identification,
+      officialParallel: variant.officialParallel,
+      printRun: variant.printRun,
+      subsetInsert: variant.subsetInsert ?? identification.subsetInsert,
+      isAuto,
+    }
+    const next = {
+      ...current,
+      previewIdentification: nextId,
+      analysis: current.analysis ? { ...current.analysis, identification: nextId } : current.analysis,
+      heldPrice: null,
+      stageLabel: 'Repricing',
+    }
+    setQueue((cards) => cards.map((card) => (card.id === id ? next : card)))
+    setHistory((cards) => cards.map((card) => (card.id === id ? next : card)))
+    setVariantId(null)
+    if (!passcode || demoMode) return
+    try {
+      const comps = await repriceCard(passcode, nextId)
+      const priced = {
+        ...next,
+        stageLabel: null,
+        analysis: next.analysis
+          ? { ...next.analysis, identification: nextId, comps }
+          : next.analysis,
+        previewComps: comps,
+        heldPrice: comps.raw.average,
+        priceUpdatedAt: Date.now(),
+      }
+      setQueue((cards) => cards.map((card) => (card.id === id ? priced : card)))
+      setHistory((cards) => cards.map((card) => (card.id === id ? priced : card)))
+    } catch {
+      flash('Could not reprice that variant')
+    }
+  }
+
+  async function lookupCard(query: string) {
+    if (searchTarget && searchTarget !== 'new') {
+      patch(searchTarget, { textOnly: query, textOverride: query, status: demoMode ? 'done' : 'queued', analysis: null, previewName: null, previewIdentification: null })
+    } else {
+      const card = { ...newCard('', false), images: [], textOnly: query, status: demoMode ? 'done' as const : 'queued' as const }
+      setQueue((current) => [card, ...current])
+    }
+    setSearchTarget(null)
+  }
+
+  async function commitScans(lotName: string | null) {
+    for (const card of scanCards) {
+      if (!card.analysis) continue
+      await rememberHistory({ ...card, lotName: lotName ?? card.lotName, addedToCollection: true })
+      patch(card.id, { addedToCollection: true, lotName: lotName ?? card.lotName })
+    }
+    setReviewOpen(false)
+    setTab('collection')
+    flash(lotName ? `Added lot ${lotName}` : 'Added to collection')
+  }
+
   return (
-    <div className="mx-auto min-h-dvh max-w-lg pb-36">
+    <div className={`mx-auto min-h-dvh max-w-lg ${tab === 'snap' || reviewOpen ? '' : 'pb-36'}`}>
+      {tab === 'snap' && !reviewOpen ? (
+        <ScanScreen
+          cards={scanCards}
+          slabMode={slabMode}
+          fastMode={fastMode}
+          onSlabMode={setSlabMode}
+          onFastMode={setFastMode}
+          onCapture={(frame) => void handleFiles([frame])}
+          onFallback={() => fileRef.current?.click()}
+          onClose={() => setTab('queue')}
+          onSearch={() => setSearchTarget('new')}
+          onReview={() => setReviewOpen(true)}
+          onEdit={(id) => setSearchTarget(id)}
+          onRemove={(id) => setQueue((current) => current.filter((card) => card.id !== id))}
+          onCondition={(id, condition: RawCondition) => patch(id, { condition, holdingKind: 'raw' })}
+          onGraded={(id) => patch(id, { holdingKind: 'psa10', holdingLabel: 'PSA 10' })}
+          onQuantity={(id, quantity) => patch(id, { quantity })}
+          onSolds={(id) => setPriceTarget({ cardId: id, grade: 'raw' })}
+          onVariant={setVariantId}
+        />
+      ) : null}
+      {reviewOpen ? (
+        <ReviewScans
+          cards={scanCards}
+          onBack={() => setReviewOpen(false)}
+          onOpen={setSelectedId}
+          onRemove={(id) => setQueue((current) => current.filter((card) => card.id !== id))}
+          onQuantity={(id, quantity) => patch(id, { quantity })}
+          onCreateLot={() => {
+            const name = window.prompt('Lot name')?.trim()
+            if (name) void commitScans(name)
+          }}
+          onAddToCollection={() => void commitScans(null)}
+          onVariant={setVariantId}
+        />
+      ) : null}
+      <ManualSearch
+        open={Boolean(searchTarget)}
+        title={searchTarget && searchTarget !== 'new' ? 'Correct this match' : 'Manual lookup'}
+        onClose={() => setSearchTarget(null)}
+        onSubmit={(query) => void lookupCard(query)}
+      />
+      <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files); event.target.value = '' }} />
+      {tab !== 'snap' && !reviewOpen ? (
       <header className="glass sticky top-0 z-30 border-b border-white/5 px-4 pb-3 safe-top">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -452,7 +548,9 @@ export default function App() {
           </button>
         </div>
       </header>
+      ) : null}
 
+      {tab !== 'snap' && !reviewOpen ? (
       <main className="px-4 pt-4">
         {demoMode ? (
           <p className="mb-3 rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">EXAMPLE DATA — sample cards, not live comps.</p>
@@ -475,29 +573,7 @@ export default function App() {
           />
         ) : null}
 
-        {tab === 'snap' ? (
-        <section className="rounded-[28px] border border-white/8 bg-[#1e293b] p-4">
-          <button
-            type="button"
-            onClick={() => void snapPhoto()}
-            className="flex h-28 w-full flex-col items-center justify-center rounded-[24px] bg-emerald-400 text-slate-950"
-          >
-            <Camera size={28} />
-            <span className="mt-1 text-base font-semibold">Snap card</span>
-          </button>
-          <div className="mt-3 flex items-center justify-between text-sm text-slate-300">
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={frontBack} onChange={(event) => setFrontBack(event.target.checked)} className="size-4 accent-emerald-400" />
-              Front + back
-            </label>
-            <span>{pendingCount ? `${pendingCount} researching` : 'Ready'}</span>
-          </div>
-          <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files); event.target.value = '' }} />
-          <input ref={backRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files, true); event.target.value = '' }} />
-        </section>
-        ) : null}
-
-        {tab !== 'collection' ? (
+        {tab === 'queue' ? (
         <>
         <div className="mt-4 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Queue</h2>
@@ -529,26 +605,17 @@ export default function App() {
         </>
         ) : null}
       </main>
+      ) : null}
 
+      {tab !== 'snap' && !reviewOpen ? (
       <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-3 pt-2 safe-bottom">
         <div className="mx-auto grid max-w-lg grid-cols-3 gap-2">
-          <TabButton active={tab === 'snap'} label="Snap" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
+          <TabButton active={false} label="Snap" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
           <TabButton active={tab === 'queue'} label="Queue" icon={<Rows3 size={16} />} onClick={() => setTab('queue')} />
           <TabButton active={tab === 'collection'} label="Collection" icon={<Library size={16} />} onClick={() => setTab('collection')} />
         </div>
-        {tab === 'snap' ? (
-          <div className="mx-auto mt-2 flex max-w-lg items-center gap-2">
-            <button type="button" onClick={() => void snapPhoto()} className="h-12 flex-1 rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950">
-              Snap
-            </button>
-            {addBackId ? (
-              <button type="button" onClick={() => void snapPhoto(true)} className="h-12 rounded-2xl border border-white/10 px-4 text-sm font-semibold text-white">
-                Add back
-              </button>
-            ) : null}
-          </div>
-        ) : null}
       </nav>
+      ) : null}
 
       {toast ? <div className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-sm font-medium text-slate-950">{toast}</div> : null}
 
@@ -567,9 +634,16 @@ export default function App() {
             void putHistory({ id: next.id, updatedAt: Date.now(), deleted: false, card: next })
             void refreshOneCard(next.id)
           }}
+          onVariant={() => selected && setVariantId(selected.id)}
           onRefreshPrice={() => selected && void refreshOneCard(selected.id)}
           refreshingPrice={Boolean(selected && refreshingId === selected.id)}
           onRemove={() => selected && void removeHistory(selected.id)}
+        />
+        <VariantPicker
+          open={Boolean(variantId)}
+          card={(queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.analysis?.identification ?? (queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.previewIdentification ?? null}
+          onClose={() => setVariantId(null)}
+          onPick={(variant, isAuto) => variantId && void applyVariant(variantId, variant, isAuto)}
         />
         <PriceSheet
           card={priceIdentity}
@@ -649,6 +723,9 @@ function newCard(image: string, awaitingBack: boolean): QueueCard {
     pricePoints: [],
     needsPriceRefresh: false,
     collectionKey: null,
+    condition: 'nm',
+    lotName: null,
+    addedToCollection: false,
   }
 }
 

@@ -119,6 +119,10 @@ export function formatPlayerVariety(card: CardIdentification): string {
   const parts = [card.playerOrPokemon.trim()]
   if (card.subsetInsert?.trim()) parts.push(card.subsetInsert.trim())
   if (card.officialParallel?.trim()) parts.push(card.officialParallel.trim())
+  if (card.isAuto && !parts.some((part) => /\bauto/i.test(part))) parts.push('Auto')
+  if (card.isRelic && !parts.some((part) => /\b(patch|relic|memorabilia)\b/i.test(part))) {
+    parts.push(card.relicType === 'patch' ? 'Patch' : 'Relic')
+  }
   if (card.sportOrCategory === 'Pokemon' && card.rarityArtType?.trim()) {
     const rarity = card.rarityArtType.trim()
     if (!parts.some((p) => p.toLowerCase().includes(rarity.toLowerCase()))) {

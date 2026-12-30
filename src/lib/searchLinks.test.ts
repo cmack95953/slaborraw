@@ -28,6 +28,14 @@ describe('sale search links', () => {
     expect(tightCardQuery(card)).toBe('2023 Obsidian Flames Charizard ex 223/197')
   })
 
+  it('adds Auto to every search when the card is an autograph', () => {
+    const auto = { ...card, playerOrPokemon: 'Carson Beck', setName: 'Bowman University Best', officialParallel: 'Orange Refractor', printRun: '/25', isAuto: true }
+    expect(tightCardQuery(auto)).toContain('Auto')
+    expect(gradeQuery(auto, 'raw')).toContain('Auto')
+    expect(gradeQuery(auto, 'psa9')).toContain('Auto')
+    expect(gradeQuery(auto, 'psa10')).toContain('Auto')
+  })
+
   it('adds grade terms and raw exclusions', () => {
     expect(gradeQuery(card, 'psa10')).toContain('PSA 10')
     expect(gradeQuery(card, 'raw')).toContain('-PSA -BGS -SGC -CGC')
