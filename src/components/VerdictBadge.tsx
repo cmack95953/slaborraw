@@ -8,8 +8,8 @@ const STYLES: Record<VerdictKind, string> = {
 
 export function VerdictBadge({ kind, label }: { kind: VerdictKind; label: string }) {
   return (
-    <span className={`inline-flex max-w-[46%] items-center rounded-full px-2 py-1 text-[10px] font-semibold leading-tight ${STYLES[kind]}`}>
-      {label}
+    <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-semibold ${STYLES[kind]}`}>
+      {kind === 'BORDERLINE' ? 'GEM-OR-BUST' : label}
     </span>
   )
 }

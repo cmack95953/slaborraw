@@ -24,7 +24,7 @@ button, input, textarea { font: inherit; }
 .safe-bottom { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 
 .glass {
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.94);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }

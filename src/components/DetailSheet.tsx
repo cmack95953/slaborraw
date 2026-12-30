@@ -28,12 +28,14 @@ export function DetailSheet({
   return (
     <Sheet open={Boolean(card)} title={card?.previewName || analysis?.identification.playerOrPokemon || 'Card'} onClose={onClose}>
       {card?.images[0] ? (
-        <img src={card.images[0]} alt="" className="mb-3 h-48 w-full rounded-2xl object-cover" />
+        <div className="mb-3 flex justify-center">
+          <img src={card.images[0]} alt="" className="h-52 w-[148px] rounded-2xl object-cover ring-1 ring-white/10" />
+        </div>
       ) : null}
       {verdict ? (
-        <div className="mb-3 flex items-center gap-2">
+        <div className="mb-3 space-y-2">
           <VerdictBadge kind={verdict.kind} label={verdict.label} />
-          <p className="text-sm text-slate-300">{verdict.reason}</p>
+          <p className="text-sm leading-5 text-slate-300">{verdict.reason}</p>
         </div>
       ) : (
         <p className="mb-3 text-sm text-slate-400">{card?.stageLabel || 'Research is still running.'}</p>
