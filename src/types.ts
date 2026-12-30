@@ -159,6 +159,30 @@ export interface QueueCard {
   condition: RawCondition
   lotName: string | null
   addedToCollection: boolean
+  pregrade: PregradeResult | null
+  pregradePending: boolean
+  retakeGuidance: string[]
+}
+
+export interface PregradeResult {
+  usable: boolean
+  retakeGuidance: string[]
+  centering: {
+    frontLR: string
+    frontTB: string
+    backLR: string
+    backTB: string
+    score: number
+    notes: string
+  }
+  corners: { score: number; notes: string }
+  edges: { score: number; notes: string }
+  surface: { score: number; notes: string }
+  estimatedGrade: number | null
+  rangeLow: number | null
+  rangeHigh: number | null
+  confidence: Confidence
+  flaws: string[]
 }
 
 export interface AnalyzeRequest {

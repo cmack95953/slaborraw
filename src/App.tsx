@@ -10,9 +10,13 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, isDemoQuery, NeedsBackError, NeedsPickError, repriceCard, verifyPasscode } from './lib/api'
+import { analyzeCard, ebayConnectUrl, ebayStatus, isDemoQuery, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode } from './lib/api'
+import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
+import { DEMO_ANALYSES } from './lib/demoData'
+import { EbayListSheet } from './components/EbayListSheet'
 import type { SetCandidate } from './types'
 import { identifyNeedsBack } from './lib/cardLabel'
+import { friendlyScanError } from './lib/friendlyError'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
 import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory, refreshRemotePrice } from './lib/sync'
@@ -24,7 +28,7 @@ import { downloadText, psaExportLines, queueToCsv } from './lib/export'
 import { computeRoi, formatMoney } from './lib/roi'
 import { computeVerdict } from './lib/verdict'
 import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings } from './lib/storage'
-import type { CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
+import type { CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((mod) => ({ default: mod.SettingsSheet })))
@@ -61,6 +65,9 @@ export default function App() {
   const [searchTarget, setSearchTarget] = useState<string | 'new' | null>(null)
   const [variantId, setVariantId] = useState<string | null>(null)
   const [setEditId, setSetEditId] = useState<string | null>(null)
+  const [ebayCardId, setEbayCardId] = useState<string | null>(null)
+  const [ebayLabel, setEbayLabel] = useState('Not connected')
+  const [scanHint, setScanHint] = useState<string | null>(null)
   const [undo, setUndo] = useState<{ card: QueueCard; where: 'queue' | 'collection' } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const queueRef = useRef<QueueCard[]>([])
@@ -122,6 +129,13 @@ export default function App() {
       }
     })
   }, [unlocked, demoMode, passcode])
+
+  useEffect(() => {
+    if (!settingsOpen || !passcode || demoMode) return
+    void ebayStatus(passcode, syncKey).then((status) => {
+      setEbayLabel(status.connected ? `Connected · ${status.env}` : status.configured ? `Not connected · ${status.env}` : 'eBay keys are not configured')
+    }).catch(() => setEbayLabel('eBay status unavailable'))
+  }, [settingsOpen, passcode, demoMode, syncKey])
 
   useEffect(() => {
     if (!ready || !unlocked || demoMode || !passcode) return
@@ -209,7 +223,7 @@ export default function App() {
         })
         return
       }
-      const message = error instanceof Error ? error.message : 'Analysis failed'
+      const message = friendlyScanError(error instanceof Error ? error.message : 'Analysis failed')
       if (message === 'Passcode rejected') {
         clearPasscode()
         setUnlocked(false)
@@ -241,16 +255,22 @@ export default function App() {
 
       const waiting = queueRef.current.find((card) => card.awaitingBack)
       if (waiting) {
-        // Front stays images[0]; the back is images[1] for re-identify and later pre-grade.
-        patch(waiting.id, {
-          images: [...waiting.images, url],
-          awaitingBack: false,
-          status: demoMode ? 'done' : 'queued',
-          analysis: null,
-          error: null,
-          stageLabel: 'Queued',
-          previewIdentification: null,
-        })
+        const images = [...waiting.images, url]
+        if (waiting.pregradePending) {
+          patch(waiting.id, { images, awaitingBack: false, pregradePending: false })
+          void runPregrade(waiting.id, images)
+        } else {
+          // Front stays images[0]; the back is images[1] for re-identify and later pre-grade.
+          patch(waiting.id, {
+            images,
+            awaitingBack: false,
+            status: demoMode ? 'done' : 'queued',
+            analysis: null,
+            error: null,
+            stageLabel: 'Queued',
+            previewIdentification: null,
+          })
+        }
         flash('Back captured')
         continue
       }
@@ -484,6 +504,11 @@ export default function App() {
   }
 
   function retryCard(id: string) {
+    const card = queueRef.current.find((item) => item.id === id)
+    if (card?.previewIdentification?.manualVerified) {
+      void priceManualCard(id, card.previewIdentification)
+      return
+    }
     patch(id, { status: 'queued', awaitingBack: false, error: null, stage: null, stageLabel: 'Queued', analysis: null, previewName: null, previewIdentification: null, previewComps: null })
   }
 
@@ -528,6 +553,52 @@ export default function App() {
   }
 
   const scanCards = queue.filter((card) => card.images.length || card.textOnly || card.analysis)
+
+  async function connectEbay() {
+    if (!passcode) return
+    try {
+      const url = await ebayConnectUrl(passcode, syncKey)
+      window.location.href = url
+    } catch (error) {
+      flash(error instanceof Error ? error.message : 'Could not start eBay sign-in')
+    }
+  }
+
+  async function startPregrade(id: string) {
+    const card = queueRef.current.find((item) => item.id === id) ?? historyRef.current.find((item) => item.id === id)
+    if (!card) return
+    if (card.images.length < 2) {
+      const update = { awaitingBack: true, pregradePending: true, error: 'Scan the back for the pre-grade.', stageLabel: 'Scan back' }
+      patch(id, update)
+      setHistory((current) => current.map((item) => (item.id === id ? { ...item, ...update } : item)))
+      setScanHint('Scan the back for the pre-grade')
+      setSelectedId(null)
+      setTab('snap')
+      return
+    }
+    await runPregrade(id, card.images)
+  }
+
+  async function runPregrade(id: string, images: string[]) {
+    if (!passcode || demoMode) return
+    patch(id, { pregradePending: true })
+    setHistory((current) => current.map((card) => (card.id === id ? { ...card, pregradePending: true } : card)))
+    try {
+      const dataUrls = await Promise.all(images.map(async (src) => (src.startsWith('data:') ? src : blobToDataUrl(await (await fetch(src)).blob()))))
+      const pregrade = await pregradeCard(passcode, dataUrls)
+      patch(id, { pregrade, pregradePending: false, retakeGuidance: pregrade.usable ? [] : pregrade.retakeGuidance })
+      setHistory((current) => current.map((card) => (card.id === id ? { ...card, pregrade, pregradePending: false, retakeGuidance: pregrade.usable ? [] : pregrade.retakeGuidance } : card)))
+      if (!pregrade.usable) {
+        setScanHint(pregrade.retakeGuidance[0] || 'Retake the photos')
+        setTab('snap')
+      } else {
+        setScanHint(null)
+      }
+    } catch (error) {
+      patch(id, { pregradePending: false })
+      flash(error instanceof Error ? error.message : 'Pre-grade failed')
+    }
+  }
 
   async function applyManualSet(
     id: string,
@@ -633,14 +704,96 @@ export default function App() {
     }
   }
 
-  async function lookupCard(query: string) {
-    if (searchTarget && searchTarget !== 'new') {
-      patch(searchTarget, { textOnly: query, textOverride: query, awaitingBack: false, status: demoMode ? 'done' : 'queued', analysis: null, previewName: null, previewIdentification: null })
+  async function priceManualCard(id: string, identification: CardIdentification) {
+    patch(id, {
+      status: 'analyzing',
+      error: null,
+      awaitingBack: false,
+      analysis: null,
+      previewIdentification: identification,
+      previewName: identification.playerOrPokemon,
+      stage: 'raw',
+      stageLabel: 'Pricing',
+    })
+    if (demoMode) {
+      const sample = DEMO_ANALYSES[0]
+      const analysis = analysisFromManualLookup(identification, sample.comps)
+      patch(id, { status: 'done', analysis, stage: null, stageLabel: null, heldPrice: analysis.comps.raw.average, priceUpdatedAt: Date.now() })
+      return
+    }
+    if (!passcode) {
+      patch(id, { status: 'error', error: 'Unlock the desk, then tap Retry.', stageLabel: 'Error' })
+      return
+    }
+    try {
+      const comps = await repriceCard(passcode, identification)
+      const analysis = analysisFromManualLookup(identification, comps)
+      patch(id, {
+        status: 'done',
+        analysis,
+        error: null,
+        stage: null,
+        stageLabel: null,
+        previewComps: comps,
+        heldPrice: comps.raw.average,
+        priceUpdatedAt: Date.now(),
+      })
+    } catch (error) {
+      const message = friendlyScanError(error instanceof Error ? error.message : 'Pricing failed. Tap Retry.')
+      patch(id, { status: 'error', error: message, stageLabel: 'Error' })
+    }
+  }
+
+  async function lookupCard(fields: ManualLookupFields): Promise<string | null> {
+    const query = manualLookupQuery(fields)
+    let checklist = null
+    if (passcode && !demoMode) {
+      try {
+        const hits = await suggestChecklistCard(passcode, {
+          set: fields.picked?.label || fields.setQuery.trim(),
+          number: fields.cardNumber.trim(),
+          player: fields.player.trim(),
+          sport: fields.picked?.sport,
+        })
+        checklist = hits.find((hit) => hit.cardNumber.replace(/^#/, '') === fields.cardNumber.trim().replace(/^#/, '')) ?? hits[0] ?? null
+      } catch {
+        checklist = null
+      }
+    }
+    const identification = identificationFromManualLookup(fields, checklist)
+    const targetId = searchTarget && searchTarget !== 'new' ? searchTarget : null
+    const id = targetId ?? crypto.randomUUID()
+    if (targetId) {
+      patch(targetId, {
+        textOnly: query,
+        textOverride: query,
+        images: queueRef.current.find((card) => card.id === targetId)?.images ?? [],
+        awaitingBack: false,
+        status: 'analyzing',
+        analysis: null,
+        error: null,
+        previewName: identification.playerOrPokemon,
+        previewIdentification: identification,
+        stageLabel: 'Pricing',
+      })
     } else {
-      const card = { ...newCard('', false), images: [], textOnly: query, status: demoMode ? 'done' as const : 'queued' as const }
+      const card = {
+        ...newCard('', false),
+        id,
+        images: [],
+        textOnly: query,
+        textOverride: query,
+        status: 'analyzing' as const,
+        stageLabel: 'Pricing',
+        previewName: identification.playerOrPokemon,
+        previewIdentification: identification,
+      }
       setQueue((current) => [card, ...current])
     }
     setSearchTarget(null)
+    setTab('snap')
+    void priceManualCard(id, identification)
+    return null
   }
 
   async function commitScans(lotName: string | null) {
@@ -679,6 +832,7 @@ export default function App() {
           onSolds={(id) => setPriceTarget({ cardId: id, grade: 'raw' })}
           onVariant={setVariantId}
           onEditSet={setSetEditId}
+          hint={scanHint}
         />
       ) : null}
       {reviewOpen ? (
@@ -700,8 +854,11 @@ export default function App() {
       <ManualSearch
         open={Boolean(searchTarget)}
         title={searchTarget && searchTarget !== 'new' ? 'Correct this match' : 'Manual lookup'}
+        passcode={passcode || ''}
+        demoMode={demoMode}
+        initial={manualSearchInitial(searchTarget, queue, history)}
         onClose={() => setSearchTarget(null)}
-        onSubmit={(query) => void lookupCard(query)}
+        onSubmit={lookupCard}
       />
       <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files); event.target.value = '' }} />
       {tab !== 'snap' && !reviewOpen ? (
@@ -819,6 +976,9 @@ export default function App() {
           onRetry={() => selected && retryCard(selected.id)}
           onSearch={() => selected && setSearchTarget(selected.id)}
           onEditSet={() => selected && setSetEditId(selected.id)}
+          onPregrade={() => selected && void startPregrade(selected.id)}
+          onListEbay={() => selected && setEbayCardId(selected.id)}
+          pregrading={Boolean(selected?.pregradePending)}
         />
         <VariantPicker
           open={Boolean(variantId)}
@@ -839,10 +999,22 @@ export default function App() {
           onClose={() => setSetEditId(null)}
           onConfirm={(next) => setEditId && void applyManualSet(setEditId, next)}
         />
+        <EbayListSheet
+          card={[...queue, ...history].find((card) => card.id === ebayCardId) ?? null}
+          passcode={passcode || ''}
+          syncKey={syncKey}
+          onClose={() => setEbayCardId(null)}
+          onPublished={(listingId) => {
+            setEbayCardId(null)
+            flash(listingId ? `Listed on eBay ${listingId}` : 'Listed on eBay')
+          }}
+        />
         <SettingsSheet
           open={settingsOpen}
           settings={settings}
           syncKey={syncKey}
+          ebayLabel={ebayLabel}
+          onConnectEbay={() => void connectEbay()}
           onClose={() => setSettingsOpen(false)}
           onChange={setSettings}
           onSyncKey={(key) => {
@@ -886,6 +1058,22 @@ function CompactTable({ queue, settings, onOpen }: { queue: QueueCard[]; setting
   )
 }
 
+function manualSearchInitial(
+  target: string | 'new' | null,
+  queue: QueueCard[],
+  history: QueueCard[],
+): Partial<ManualLookupFields> | undefined {
+  if (!target || target === 'new') return undefined
+  const card = queue.find((item) => item.id === target) ?? history.find((item) => item.id === target)
+  const id = card?.analysis?.identification ?? card?.previewIdentification
+  if (!id) return undefined
+  return {
+    setQuery: [id.year, id.manufacturer, id.setName].filter(Boolean).join(' '),
+    player: id.playerOrPokemon,
+    cardNumber: id.cardNumber,
+  }
+}
+
 function newCard(image: string, awaitingBack: boolean): QueueCard {
   return {
     id: crypto.randomUUID(),
@@ -914,6 +1102,9 @@ function newCard(image: string, awaitingBack: boolean): QueueCard {
     condition: 'nm',
     lotName: null,
     addedToCollection: false,
+    pregrade: null,
+    pregradePending: false,
+    retakeGuidance: [],
   }
 }
 

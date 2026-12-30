@@ -201,6 +201,9 @@ function blankCard(partial: Partial<QueueCard> & Pick<QueueCard, 'id' | 'status'
     condition: 'nm',
     lotName: null,
     addedToCollection: false,
+    pregrade: null,
+    pregradePending: false,
+    retakeGuidance: [],
     ...partial,
   }
 }

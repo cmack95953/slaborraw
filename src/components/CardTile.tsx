@@ -29,7 +29,7 @@ export function CardTile({
   const reduce = useReducedMotion()
   const analysis = card.analysis
   const roi = analysis ? computeRoi(analysis, settings) : null
-  const verdict = analysis && roi ? computeVerdict(analysis, roi) : null
+  const verdict = analysis && roi ? computeVerdict(analysis, roi, card.pregrade, settings) : null
   const name = analysis?.identification.playerOrPokemon || card.previewName || 'New snap'
   const raw = analysis?.comps.raw.average ?? card.previewComps?.raw?.average ?? null
   const psa9 = analysis?.comps.psa9.average ?? card.previewComps?.psa9?.average ?? null

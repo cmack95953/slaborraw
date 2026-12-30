@@ -115,6 +115,26 @@ Colin still has to do these App Store Connect steps by hand:
 6. Under **Internal Testing**, create a group if needed, click **+** beside Testers, and add Colin's App Store Connect user.
 7. On the iPhone, install **TestFlight**, open the invite, and install SlabOrRaw.
 
+## eBay listing
+
+Listing stays off until these Worker secrets exist: `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, and `EBAY_RU_NAME`. `EBAY_ENV` is `sandbox` until you switch it to `production`.
+
+1. Sign in at [developer.ebay.com](https://developer.ebay.com) and open **Application Keys**.
+2. Create a keyset for Sandbox first. Copy the App ID, Cert ID, and Dev ID. The App ID is `EBAY_CLIENT_ID`. The Cert ID is `EBAY_CLIENT_SECRET`.
+3. Next to the App ID, open **User Tokens**.
+4. If there is no redirect URL, create a RuName. Set the accept URL and the redirect URL to `https://slaborraw-api.ripz-prototypes.workers.dev/ebay/callback`.
+5. Copy the RuName value. That value, not the callback URL, is `EBAY_RU_NAME`.
+6. Store the three secrets:
+   ```bash
+   cd worker
+   npx wrangler secret put EBAY_CLIENT_ID
+   npx wrangler secret put EBAY_CLIENT_SECRET
+   npx wrangler secret put EBAY_RU_NAME
+   ```
+7. Redeploy the Worker. In SlabOrRaw Settings, tap **Connect eBay** and approve access.
+8. Create shipping, payment, and return policies in eBay Seller Hub, plus at least one inventory location. The confirm sheet lists those policies. Nothing publishes until you tap **Publish listing**.
+9. Repeat the keyset and RuName steps for Production, then set `EBAY_ENV = "production"` and redeploy.
+
 ## GitHub Pages
 
 Every push to `main` runs `.github/workflows/pages.yml`, which builds the static app and deploys it with `actions/configure-pages` (`enablement: true`) and `actions/deploy-pages`.

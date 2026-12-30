@@ -30,6 +30,9 @@ function card(partial: Partial<QueueCard>): QueueCard {
     condition: 'nm',
     lotName: null,
     addedToCollection: false,
+    pregrade: null,
+    pregradePending: false,
+    retakeGuidance: [],
     ...partial,
   }
 }
