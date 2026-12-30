@@ -83,6 +83,22 @@ export async function suggestSets(
   return data?.suggestions ?? []
 }
 
+export async function lookupCardImage(
+  passcode: string,
+  query: { year?: string; set?: string; player?: string; number?: string; variant?: string; sport?: string },
+): Promise<{ imageUrl: string | null; source: string | null }> {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value) params.set(key, value)
+  }
+  const response = await fetch(`${API_URL}/cards/image?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as { imageUrl?: string | null; source?: string | null } | null
+  if (!response.ok) return { imageUrl: null, source: null }
+  return { imageUrl: data?.imageUrl ?? null, source: data?.source ?? null }
+}
+
 export async function suggestChecklistCard(
   passcode: string,
   query: { set: string; number: string; sport?: string; player?: string },

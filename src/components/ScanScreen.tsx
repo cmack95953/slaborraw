@@ -392,6 +392,7 @@ function ScanResult({
     <div className="flex gap-3">
       <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
         {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+        {card.stockImage ? <span className="absolute inset-x-0 top-0 bg-black/70 px-0.5 text-center text-[8px] font-semibold leading-3 text-slate-100">Stock image</span> : null}
         <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{languageBadge(id?.language)}</span>
       </div>
       <div className="min-w-0 flex-1">
