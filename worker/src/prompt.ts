@@ -64,6 +64,7 @@ Return JSON only:
   "isRelic": false,
   "relicType": null,
   "visibleSetText": "",
+  "confidence": "medium",
   "sportOrCategory": "Other",
   "language": null,
   "slabbed": false,
@@ -73,6 +74,7 @@ Return JSON only:
 }
 
 uniformLevel is "pro" for an NFL, MLB, NBA, NHL, or other professional uniform, "college" for a college uniform, otherwise "unknown".
+confidence is high only when the player, set or brand, and card number are clearly readable.
 brandText is visible logo or brand words such as Topps, Bowman, Chrome, Panini, Prizm, Donruss, Select.
 cardNumber is only the number actually visible. Leave it empty if it is hidden or glared.
 A pro uniform is not a college card. Do not infer Bowman University from a professional uniform.

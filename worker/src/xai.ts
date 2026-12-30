@@ -1,3 +1,5 @@
+import { friendlyXaiError } from './xaiError'
+
 const XAI_RESPONSES_URL = 'https://api.grok.com/v1/responses'
 
 export interface JsonSchemaFormat {
@@ -71,7 +73,7 @@ export async function callGrok(call: XaiCall): Promise<{ text: string; citations
       typeof payload.error === 'string'
         ? payload.error
         : payload.error?.message || `xAI request failed (${response.status})`
-    throw new Error(message)
+    throw new Error(friendlyXaiError(response.status, message))
   }
 
   return {

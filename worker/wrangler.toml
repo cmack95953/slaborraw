@@ -10,6 +10,9 @@ MODEL = "grok-4.20-0309-non-reasoning"
 IDENTIFY_MODEL = "grok-4.20-0309-non-reasoning"
 RESEARCH_MODEL = "grok-4.20-0309-non-reasoning"
 ALLOWED_ORIGINS = "https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,capacitor://localhost,https://localhost"
+# sandbox until production keys are ready. Secrets, never committed:
+#   EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RU_NAME
+EBAY_ENV = "sandbox"
 
 [observability]
 enabled = true
@@ -25,6 +28,9 @@ head_sampling_rate = 0.05
 # Secrets (do not put values here):
 #   npx wrangler secret put XAI_API_KEY
 #   npx wrangler secret put APP_PASSCODE
+#   npx wrangler secret put EBAY_CLIENT_ID
+#   npx wrangler secret put EBAY_CLIENT_SECRET
+#   npx wrangler secret put EBAY_RU_NAME
 # Free plan: do not set [limits] cpu_ms.
 # Price refresh is manual only. Do not add cron triggers.
 

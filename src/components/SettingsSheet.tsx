@@ -9,6 +9,8 @@ export function SettingsSheet({
   onClose,
   onChange,
   onSyncKey,
+  ebayLabel,
+  onConnectEbay,
 }: {
   open: boolean
   settings: RoiSettings
@@ -16,6 +18,8 @@ export function SettingsSheet({
   onClose: () => void
   onChange: (settings: RoiSettings) => void
   onSyncKey: (key: string) => void
+  ebayLabel: string
+  onConnectEbay: () => void
 }) {
   return (
     <Sheet open={open} title="Fees" onClose={onClose}>
@@ -58,6 +62,13 @@ export function SettingsSheet({
           className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-[#0f172a] px-3 text-white"
         />
       </label>
+      <div className="mt-5 rounded-2xl bg-[#0f172a] p-3">
+        <p className="text-sm font-semibold text-white">eBay</p>
+        <p className="mt-1 text-xs leading-5 text-slate-400">{ebayLabel}</p>
+        <button type="button" onClick={onConnectEbay} className="mt-3 h-11 w-full rounded-2xl bg-white text-sm font-semibold text-slate-950">
+          Connect eBay
+        </button>
+      </div>
       <div className="mt-5 rounded-2xl bg-[#0f172a] p-3">
         <p className="text-sm font-semibold text-white">Sync key</p>
         <p className="mt-1 text-xs leading-5 text-slate-400">This private key keeps History the same on your phone and computer. It is separate from the app passcode.</p>

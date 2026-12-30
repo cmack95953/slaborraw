@@ -91,9 +91,69 @@ export async function suggestChecklistCard(
   const response = await fetch(`${API_URL}/sets/card?${params.toString()}`, {
     headers: { [PASSCODE_HEADER]: passcode },
   })
-  const data = (await response.json().catch(() => null)) as { cards?: ChecklistHit[] } | null
-  if (!response.ok) return []
+  const data = (await response.json().catch(() => null)) as { cards?: ChecklistHit[]; error?: string } | null
+  if (!response.ok) {
+    const failed = data as { cards?: ChecklistHit[]; error?: string } | null
+    throw new ApiError(failed?.error || 'Checklist lookup failed', response.status)
+  }
   return data?.cards ?? []
+}
+
+export async function pregradeCard(passcode: string, images: string[]): Promise<import('../types').PregradeResult> {
+  const response = await fetch(`${API_URL}/pregrade`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [PASSCODE_HEADER]: passcode },
+    body: JSON.stringify({ images }),
+  })
+  const data = (await response.json().catch(() => null)) as { pregrade?: import('../types').PregradeResult; error?: string } | null
+  if (!response.ok || !data?.pregrade) throw new ApiError(data?.error || 'Pre-grade failed', response.status)
+  return data.pregrade
+}
+
+export async function ebayStatus(passcode: string, syncKey: string): Promise<{ connected: boolean; configured: boolean; env: string }> {
+  const response = await fetch(`${API_URL}/ebay/status`, {
+    headers: { [PASSCODE_HEADER]: passcode, 'X-Sync-Key': syncKey },
+  })
+  const data = (await response.json().catch(() => null)) as { connected?: boolean; configured?: boolean; env?: string; error?: string } | null
+  if (!response.ok) throw new ApiError(data?.error || 'eBay status unavailable', response.status)
+  return { connected: Boolean(data?.connected), configured: Boolean(data?.configured), env: data?.env || 'sandbox' }
+}
+
+export async function ebayConnectUrl(passcode: string, syncKey: string): Promise<string> {
+  const response = await fetch(`${API_URL}/ebay/connect`, {
+    method: 'POST',
+    headers: { [PASSCODE_HEADER]: passcode, 'X-Sync-Key': syncKey },
+  })
+  const data = (await response.json().catch(() => null)) as { url?: string; error?: string } | null
+  if (!response.ok || !data?.url) throw new ApiError(data?.error || 'Could not start eBay sign-in', response.status)
+  return data.url
+}
+
+export interface EbayPolicies {
+  fulfillment: Array<{ id: string; name: string }>
+  payment: Array<{ id: string; name: string }>
+  returns: Array<{ id: string; name: string }>
+  locations: Array<{ id: string; name: string }>
+}
+
+export async function ebayPolicies(passcode: string, syncKey: string): Promise<EbayPolicies> {
+  const response = await fetch(`${API_URL}/ebay/policies`, {
+    headers: { [PASSCODE_HEADER]: passcode, 'X-Sync-Key': syncKey },
+  })
+  const data = (await response.json().catch(() => null)) as (EbayPolicies & { error?: string }) | null
+  if (!response.ok || !data) throw new ApiError(data?.error || 'Could not load eBay policies', response.status)
+  return data
+}
+
+export async function publishEbayListing(passcode: string, syncKey: string, listing: unknown): Promise<{ listingId: string }> {
+  const response = await fetch(`${API_URL}/ebay/publish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [PASSCODE_HEADER]: passcode, 'X-Sync-Key': syncKey },
+    body: JSON.stringify(listing),
+  })
+  const data = (await response.json().catch(() => null)) as { listingId?: string; error?: string } | null
+  if (!response.ok) throw new ApiError(data?.error || 'eBay publish failed', response.status)
+  return { listingId: data?.listingId || '' }
 }
 
 export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps']> {
@@ -106,7 +166,7 @@ export async function repriceCard(passcode: string, identification: CardIdentifi
     body: JSON.stringify({ identification }),
   })
   const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps']; error?: string } | null
-  if (!response.ok || !data?.comps) throw new ApiError(data?.error || 'Reprice failed', response.status)
+  if (!response.ok || !data?.comps) throw new ApiError(data?.error || 'Pricing failed. Tap Retry.', response.status)
   return data.comps
 }
 

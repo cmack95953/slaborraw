@@ -99,6 +99,9 @@ export interface PipelineInput {
   images: string[]
   textOverride?: string
   textOnly?: string
+  cacheKey?: string
+  kv?: KVNamespace
+  searchBudget?: { left: number }
 }
 
 export interface PipelineEvent {
@@ -149,10 +152,10 @@ export async function runPipeline(
   if (identified.card.slabbed) {
     const heldLabel = heldGradeLabel(identified.card)
     emit({ type: 'stage', stage: 'graded', label: `${heldLabel} comps` })
-    const [checklist, held] = await Promise.all([
-      verifyChecklist(input, identified.card, query),
-      fetchHeldPrice(input, query, heldLabel),
-    ])
+    const checklist = identified.card.setConfidence === 'high'
+      ? { card: identified.card, url: null, notes: [], citations: [], ms: 0, unavailable: false }
+      : canSearch(input) ? await verifyChecklist(takeSearch(input), identified.card, query) : { card: identified.card, url: null, notes: [], citations: [], ms: 0, unavailable: true }
+    const held = canSearch(input) ? await fetchHeldPrice(takeSearch(input), query, heldLabel) : { comp: UNAVAILABLE_COMP, urls: [], notes: [], citations: [], ms: 0, unavailable: true }
     timings.checklist = checklist.ms
     timings.held = held.ms
     emit({ type: 'partial', comps: heldPartial(identified.card, held.comp) })
@@ -181,11 +184,12 @@ export async function runPipeline(
   emit({ type: 'stage', stage: 'raw', label: 'Raw comps' })
   emit({ type: 'stage', stage: 'graded', label: 'PSA 9/10 comps' })
 
-  const [checklist, raw, graded] = await Promise.all([
-    verifyChecklist(input, identified.card, query),
-    fetchRaw(input, query),
-    fetchGraded(input, query),
-  ])
+  const checklist = identified.card.setConfidence === 'high'
+    ? { card: identified.card, url: null as string | null, notes: [] as string[], citations: [] as string[], ms: 0, unavailable: false }
+    : canSearch(input) ? await verifyChecklist(takeSearch(input), identified.card, query) : { card: identified.card, url: null as string | null, notes: [] as string[], citations: [] as string[], ms: 0, unavailable: true }
+  const priced = await fetchScanComps(input, query)
+  const raw = { comp: priced.raw, urls: priced.urls, notes: priced.notes, citations: priced.citations, ms: priced.ms, unavailable: priced.raw.average == null }
+  const graded = { psa9: priced.psa9, psa10: priced.psa10, confidence: priced.confidence, urls: priced.urls, notes: priced.notes, citations: priced.citations, ms: priced.ms, unavailable: priced.psa9.average == null && priced.psa10.average == null }
   timings.checklist = checklist.ms
   timings.raw = raw.ms
   timings.graded = graded.ms
@@ -259,6 +263,7 @@ const evidenceSchema = z.object({
   isRelic: z.boolean(),
   relicType: z.enum(['patch', 'relic', 'memorabilia']).nullable(),
   visibleSetText: z.string(),
+  confidence: z.enum(['high', 'medium', 'low']),
   sportOrCategory: z.enum(['Baseball', 'Football', 'Basketball', 'Hockey', 'Soccer', 'Pokemon', 'Other']),
   language: z.string().nullable(),
   slabbed: z.boolean(),
@@ -270,7 +275,7 @@ const evidenceSchema = z.object({
 const EVIDENCE_JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['playerOrPokemon', 'team', 'uniformLevel', 'brandText', 'designNotes', 'cardNumber', 'serial', 'yearText', 'rcLogo', 'isAuto', 'isRelic', 'relicType', 'visibleSetText', 'sportOrCategory', 'language', 'slabbed', 'grader', 'grade', 'certNumber'],
+  required: ['playerOrPokemon', 'team', 'uniformLevel', 'brandText', 'designNotes', 'cardNumber', 'serial', 'yearText', 'rcLogo', 'isAuto', 'isRelic', 'relicType', 'visibleSetText', 'confidence', 'sportOrCategory', 'language', 'slabbed', 'grader', 'grade', 'certNumber'],
   properties: {
     playerOrPokemon: { type: 'string' },
     team: { type: 'string' },
@@ -285,6 +290,7 @@ const EVIDENCE_JSON_SCHEMA = {
     isRelic: { type: 'boolean' },
     relicType: { type: ['string', 'null'], enum: ['patch', 'relic', 'memorabilia', null] },
     visibleSetText: { type: 'string' },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     sportOrCategory: { type: 'string', enum: ['Baseball', 'Football', 'Basketball', 'Hockey', 'Soccer', 'Pokemon', 'Other'] },
     language: { type: ['string', 'null'] },
     slabbed: { type: 'boolean' },
@@ -297,7 +303,11 @@ const EVIDENCE_JSON_SCHEMA = {
 async function identifyCard(input: PipelineInput, hint: string) {
   const started = Date.now()
   let evidence: SetEvidence & z.infer<typeof evidenceSchema>
-  if (input.images.length) {
+  const evidenceCacheKey = input.cacheKey ? `evidence:${input.cacheKey}` : ''
+  const cachedEvidence = evidenceCacheKey && input.kv ? await input.kv.get(evidenceCacheKey) : null
+  if (cachedEvidence) {
+    evidence = JSON.parse(cachedEvidence) as SetEvidence & z.infer<typeof evidenceSchema>
+  } else if (input.images.length) {
     const seen = await callStructured({
       apiKey: input.apiKey,
       model: input.identifyModel,
@@ -310,6 +320,9 @@ async function identifyCard(input: PipelineInput, hint: string) {
       schema: evidenceSchema,
     })
     evidence = seen.data
+    if (evidenceCacheKey && input.kv) {
+      await input.kv.put(evidenceCacheKey, JSON.stringify(evidence), { expirationTtl: 60 * 60 * 24 * 14 })
+    }
   } else {
     evidence = {
       playerOrPokemon: hint,
@@ -331,8 +344,26 @@ async function identifyCard(input: PipelineInput, hint: string) {
       grader: null,
       grade: null,
       certNumber: null,
+      confidence: hint.trim() ? 'high' : 'low',
     }
   }
+
+  const manualSet = Boolean(input.textOverride?.trim() || input.textOnly?.trim())
+  const knownSet = Boolean(evidence.visibleSetText.trim()) || manualSet
+  const skipSearch = evidence.confidence === 'high' && knownSet
+  const cachedVerify = !skipSearch && input.kv && evidence.cardNumber
+    ? await input.kv.get(`verify:${evidence.visibleSetText}|${evidence.cardNumber}|${evidence.playerOrPokemon}`.toLowerCase())
+    : null
+
+  if (skipSearch || cachedVerify) {
+    const verifiedData = cachedVerify ? JSON.parse(cachedVerify) as CardAnalysis['identification'] : identificationFromEvidence(evidence, hint)
+    return { card: verifiedData, ms: Date.now() - started }
+  }
+
+  if (input.searchBudget && input.searchBudget.left <= 0) {
+    return { card: identificationFromEvidence(evidence, hint), ms: Date.now() - started }
+  }
+  if (input.searchBudget) input.searchBudget.left -= 1
 
   const verified = await callStructured({
     apiKey: input.apiKey,
@@ -403,7 +434,82 @@ async function identifyCard(input: PipelineInput, hint: string) {
     sportOrCategory: evidence.sportOrCategory === 'Other' ? verified.data.sportOrCategory : evidence.sportOrCategory,
   }
 
+  if (input.kv && card.cardNumber && card.setName) {
+    await input.kv.put(
+      `verify:${card.setName}|${card.cardNumber}|${card.playerOrPokemon}`.toLowerCase(),
+      JSON.stringify(card),
+      { expirationTtl: 60 * 60 * 24 * 14 },
+    )
+  }
+
   return { card, ms: Date.now() - started }
+}
+
+function identificationFromEvidence(evidence: z.infer<typeof evidenceSchema>, hint: string): CardAnalysis['identification'] {
+  const brand = evidence.brandText[0] || ''
+  return {
+    year: evidence.yearText,
+    manufacturer: brand,
+    setName: evidence.visibleSetText || hint,
+    subsetInsert: null,
+    cardNumber: evidence.cardNumber,
+    playerOrPokemon: evidence.playerOrPokemon,
+    officialParallel: null,
+    printRun: evidence.serial?.includes('/') ? `/${evidence.serial.split('/').pop()}` : null,
+    sportOrCategory: evidence.sportOrCategory,
+    language: evidence.language,
+    rarityArtType: null,
+    isRookie: evidence.rcLogo,
+    confidence: evidence.confidence,
+    alternatives: [],
+    slabbed: evidence.slabbed,
+    grader: evidence.grader,
+    grade: evidence.grade,
+    certNumber: evidence.certNumber,
+    isAuto: evidence.isAuto,
+    autoType: null,
+    isRelic: evidence.isRelic,
+    relicType: evidence.relicType,
+    serial: evidence.serial,
+    variants: [],
+    needsBack: evidence.confidence !== 'high' || !evidence.cardNumber,
+    backReason: evidence.confidence !== 'high' || !evidence.cardNumber ? 'Scan the back for the card number, set, and year.' : null,
+    setConfidence: evidence.confidence === 'high' && evidence.visibleSetText && evidence.cardNumber ? 'high' : 'medium',
+    verificationSources: [],
+    team: evidence.team,
+    uniformLevel: evidence.uniformLevel,
+    candidateSets: [],
+    manualVerified: false,
+  }
+}
+
+function canSearch(input: PipelineInput): boolean {
+  return !input.searchBudget || input.searchBudget.left > 0
+}
+
+function takeSearch(input: PipelineInput): PipelineInput {
+  if (input.searchBudget) input.searchBudget.left -= 1
+  return input
+}
+
+async function fetchScanComps(input: PipelineInput, query: string) {
+  const cacheKey = `comps:${query}`.toLowerCase()
+  if (input.kv) {
+    const cached = await input.kv.get(cacheKey)
+    if (cached) return JSON.parse(cached) as { raw: CardAnalysis['comps']['raw']; psa9: CardAnalysis['comps']['psa9']; psa10: CardAnalysis['comps']['psa10']; confidence: 'high' | 'medium' | 'low'; urls: string[]; notes: string[]; citations: string[]; ms: number }
+  }
+  if (!canSearch(input)) {
+    return { raw: UNAVAILABLE_COMP, psa9: UNAVAILABLE_COMP, psa10: UNAVAILABLE_COMP, confidence: 'low' as const, urls: [], notes: [], citations: [], ms: 0 }
+  }
+  takeSearch(input)
+  try {
+    const comps = await fetchVariantComps(input, query)
+    const result = { raw: comps.raw, psa9: comps.psa9, psa10: comps.psa10, confidence: comps.confidence, urls: comps.sourceUrls, notes: comps.marketNotes, citations: [] as string[], ms: 0 }
+    if (input.kv) await input.kv.put(cacheKey, JSON.stringify(result), { expirationTtl: 60 * 60 * 12 })
+    return result
+  } catch {
+    return { raw: UNAVAILABLE_COMP, psa9: UNAVAILABLE_COMP, psa10: UNAVAILABLE_COMP, confidence: 'low' as const, urls: [], notes: [], citations: [], ms: 0 }
+  }
 }
 
 async function fillMissingPrices(
@@ -418,7 +524,8 @@ async function fillMissingPrices(
   const rawNotes = [...raw.notes]
   const gradedNotes = [...graded.notes]
 
-  if (missingPrice(rawComp) || missingPrice(psa9) || missingPrice(psa10)) {
+  if ((missingPrice(rawComp) || missingPrice(psa9) || missingPrice(psa10)) && canSearch(input)) {
+    takeSearch(input)
     try {
       const fallback = await callStructured({
         apiKey: input.apiKey,

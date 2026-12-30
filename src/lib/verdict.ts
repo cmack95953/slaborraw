@@ -1,4 +1,7 @@
-import type { CardAnalysis, RoiResult, VerdictResult } from '../types'
+import type { CardAnalysis, PregradeResult, RoiResult, VerdictResult } from '../types'
+import { expectedGradedValue } from './pregradeValue'
+import { netIfGraded } from './roi'
+import type { RoiSettings } from '../types'
 
 export const GRADE_MIN_PSA10_NET = 50
 export const PSA9_MINIMAL_LOSS = -15
@@ -29,7 +32,34 @@ export function hasWeakGradedProfile(analysis: CardAnalysis): boolean {
   return weakNotes && weakMult
 }
 
-export function computeVerdict(analysis: CardAnalysis, roi: RoiResult): VerdictResult {
+export function computeVerdict(analysis: CardAnalysis, roi: RoiResult, pregrade?: PregradeResult | null, settings?: RoiSettings): VerdictResult {
+  if (pregrade?.usable && pregrade.estimatedGrade != null && settings) {
+    const expected = expectedGradedValue(analysis, pregrade)
+    const raw = analysis.comps.raw.average
+    if (expected != null && raw != null) {
+      const net = netIfGraded(expected, raw, settings)
+      const range = pregrade.rangeLow != null && pregrade.rangeHigh != null ? `${pregrade.rangeLow}–${pregrade.rangeHigh}` : String(pregrade.estimatedGrade)
+      if (net >= 20 && (pregrade.rangeLow ?? pregrade.estimatedGrade) >= 9) {
+        return {
+          kind: 'GRADE',
+          label: 'GRADE',
+          reason: `Pre-grade estimate ${pregrade.estimatedGrade} (range ${range}). Expected graded value supports grading after fees.`,
+        }
+      }
+      if (net >= 0) {
+        return {
+          kind: 'BORDERLINE',
+          label: 'BORDERLINE / GEM-OR-BUST',
+          reason: `Pre-grade estimate ${pregrade.estimatedGrade} (range ${range}). Grading only works if the card lands at the top of that range.`,
+        }
+      }
+      return {
+        kind: 'SELL_RAW',
+        label: 'SELL RAW',
+        reason: `Pre-grade estimate ${pregrade.estimatedGrade} (range ${range}). Expected graded value does not cover fees.`,
+      }
+    }
+  }
   const net10 = roi.netPsa10
   const net9 = roi.netPsa9
   const highEnd = isHighEnd(analysis)

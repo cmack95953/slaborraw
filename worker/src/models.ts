@@ -1,5 +1,6 @@
-/** Fast vision model used for the first identify pass. Override with IDENTIFY_MODEL. */
+/** Cheapest adequate vision model for evidence extraction. Override with IDENTIFY_MODEL. */
 export const DEFAULT_IDENTIFY_MODEL = 'grok-4.20-0309-non-reasoning'
+export const EVIDENCE_MODEL = 'grok-4.20-0309-non-reasoning'
 
 /** Search model used for checklist and comps. Override with RESEARCH_MODEL or MODEL. */
 export const DEFAULT_RESEARCH_MODEL = 'grok-4.20-0309-non-reasoning'

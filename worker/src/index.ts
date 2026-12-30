@@ -6,6 +6,18 @@ import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
 import { rankSets, type SetSuggestion } from './setCatalog'
 import { callGrok, extractJson } from './xai'
+import { friendlyXaiError, looksLikeRawProviderError } from './xaiError'
+import { runPregrade } from './pregrade'
+import {
+  ebayAuthorizeUrl,
+  ebayConfigured,
+  ebayPolicies,
+  ebayStatus,
+  finishEbayOAuth,
+  publishEbayListing,
+  saveEbayState,
+  type EbayListingInput,
+} from './ebay'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -20,6 +32,10 @@ interface Env {
   RESEARCH_MODEL?: string
   ALLOWED_ORIGINS?: string
   SLABORRAW_KV?: KVNamespace
+  EBAY_CLIENT_ID?: string
+  EBAY_CLIENT_SECRET?: string
+  EBAY_RU_NAME?: string
+  EBAY_ENV?: string
 }
 
 const hits = new Map<string, number[]>()
@@ -60,11 +76,87 @@ export default {
           ok: true,
           identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
           researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
-          apiVersion: 'set-v6',
+          apiVersion: 'grade-ebay-v7',
         },
         200,
         cors,
       )
+    }
+
+    if (url.pathname === '/pregrade' && request.method === 'POST') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      if (!env.XAI_API_KEY) return json({ error: 'Worker is missing XAI_API_KEY' }, 500, cors)
+      const body = (await request.json().catch(() => null)) as { images?: string[] } | null
+      const images = body?.images ?? []
+      if (images.length < 2) return json({ error: 'Front and back photos are required' }, 400, cors)
+      if (images.some((image) => image.length > MAX_IMAGE_CHARS || !image.startsWith('data:image/'))) {
+        return json({ error: 'Images must be data URLs within the size limit' }, 400, cors)
+      }
+      try {
+        const pregrade = await runPregrade({
+          apiKey: env.XAI_API_KEY,
+          model: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
+          images,
+        })
+        return json({ pregrade }, 200, cors)
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'Pre-grade failed' }, 502, cors)
+      }
+    }
+
+    if (url.pathname === '/ebay/callback' && request.method === 'GET') {
+      const code = url.searchParams.get('code') || ''
+      const state = url.searchParams.get('state') || ''
+      try {
+        if (!code || !state) throw new Error('eBay did not return an authorization code')
+        await finishEbayOAuth(env, code, state)
+        return new Response('<!doctype html><title>eBay connected</title><p>eBay is connected. You can return to SlabOrRaw.</p>', {
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'eBay sign-in failed'
+        return new Response(`<!doctype html><title>eBay sign-in failed</title><p>${message}</p>`, {
+          status: 400,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      }
+    }
+
+    if (url.pathname.startsWith('/ebay/')) {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const syncKey = request.headers.get('X-Sync-Key') || ''
+      if (syncKey.length < 32 || !env.SLABORRAW_KV) return json({ error: 'Missing sync key' }, 400, cors)
+      const syncHash = await sha256Hex(syncKey)
+
+      if (url.pathname === '/ebay/status' && request.method === 'GET') {
+        return json(await ebayStatus(env, syncHash), 200, cors)
+      }
+      if (url.pathname === '/ebay/connect' && request.method === 'POST') {
+        if (!ebayConfigured(env)) return json({ error: 'eBay is not configured' }, 503, cors)
+        const state = crypto.randomUUID()
+        await saveEbayState(env, state, syncHash)
+        return json({ url: ebayAuthorizeUrl(env, state) }, 200, cors)
+      }
+      if (url.pathname === '/ebay/policies' && request.method === 'GET') {
+        try {
+          return json(await ebayPolicies(env, syncHash), 200, cors)
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : 'Could not load eBay policies' }, 502, cors)
+        }
+      }
+      if (url.pathname === '/ebay/publish' && request.method === 'POST') {
+        const listing = (await request.json().catch(() => null)) as EbayListingInput | null
+        if (!listing?.title || !listing.price || !listing.fulfillmentPolicyId || !listing.paymentPolicyId || !listing.returnPolicyId || !listing.merchantLocationKey) {
+          return json({ error: 'Confirm the title, price, policies, and location before publishing' }, 400, cors)
+        }
+        try {
+          return json(await publishEbayListing(env, syncHash, listing), 200, cors)
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : 'eBay publish failed' }, 502, cors)
+        }
+      }
     }
 
     if (url.pathname === '/sets/suggest' && request.method === 'GET') {
@@ -120,7 +212,8 @@ export default {
         )
         return json({ comps }, 200, cors)
       } catch (error) {
-        return json({ error: error instanceof Error ? error.message : 'Reprice failed' }, 502, cors)
+        const rawMessage = error instanceof Error ? error.message : 'Reprice failed'
+        return json({ error: friendlyXaiError(502, rawMessage) }, 502, cors)
       }
     }
 
@@ -184,6 +277,9 @@ export default {
         images,
         textOverride,
         textOnly,
+        cacheKey,
+        kv: env.SLABORRAW_KV,
+        searchBudget: { left: 3 },
       }
 
       if (!wantsStream) {
@@ -198,7 +294,8 @@ export default {
           if (error instanceof NeedsPickSignal) {
             return json({ needsPick: true, identification: error.identification }, 200, cors)
           }
-          const message = error instanceof Error ? error.message : 'Analysis failed'
+          const rawMessage = error instanceof Error ? error.message : 'Analysis failed'
+          const message = looksLikeRawProviderError(rawMessage) ? friendlyXaiError(402, rawMessage) : rawMessage
           return json({ error: message }, 502, cors)
         }
       }
@@ -216,7 +313,8 @@ export default {
             emit({ type: 'needsPick', identification: error.identification })
             return
           }
-          const message = error instanceof Error ? error.message : 'Analysis failed'
+          const rawMessage = error instanceof Error ? error.message : 'Analysis failed'
+          const message = looksLikeRawProviderError(rawMessage) ? friendlyXaiError(402, rawMessage) : rawMessage
           emit({ type: 'error', error: message })
         }
       })
@@ -374,6 +472,11 @@ async function lookupChecklistCard(env: Env, set: string, number: string, sport:
   } catch {
     return []
   }
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function cacheRequest(key: string): Request {

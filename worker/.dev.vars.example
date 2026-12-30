@@ -1,2 +1,5 @@
 XAI_API_KEY=your-xai-api-key
 APP_PASSCODE=choose-a-passcode
+EBAY_CLIENT_ID=
+EBAY_CLIENT_SECRET=
+EBAY_RU_NAME=

@@ -40,6 +40,7 @@ export function ScanScreen({
   backMode,
   onPickSet,
   onEditSet,
+  hint,
 }: {
   cards: QueueCard[]
   slabMode: boolean
@@ -62,6 +63,7 @@ export function ScanScreen({
   backMode: boolean
   onPickSet: (id: string, candidate: import('../types').SetCandidate) => void
   onEditSet: (id: string) => void
+  hint?: string | null
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
@@ -167,7 +169,7 @@ export function ScanScreen({
           />
         </div>
         <p className="pointer-events-none absolute bottom-[4.6rem] left-1/2 max-w-[70%] -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white">
-          {backMode ? 'Scan the back for card # and set' : slabMode ? 'Fill the slab outline, then tap to scan' : 'Fill the card outline, then tap to scan'}
+          {hint || (backMode ? 'Scan the back for card # and set' : slabMode ? 'Fill the slab outline, then tap to scan' : 'Fill the card outline, then tap to scan')}
         </p>
         {flight ? <img src={flight} alt="" className="scan-flight pointer-events-none absolute left-1/2 top-[36%] h-28 w-20 rounded-xl object-cover" /> : null}
         <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 safe-top" onClick={(event) => event.stopPropagation()}>
@@ -364,13 +366,15 @@ function ScanResult({
   }
 
   if (card.status === 'error') {
+    const failedId = card.analysis?.identification ?? card.previewIdentification
     return (
       <div className="flex gap-3">
         <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
           {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-rose-200">Could not identify this card</p>
+          <p className="text-sm font-semibold text-rose-200">{failedId ? cleanCardField(failedId.playerOrPokemon) || 'Pricing failed' : 'Could not identify this card'}</p>
+          {failedId ? <p className="mt-1 text-xs text-teal-200">{scanHeader(failedId)}{failedId.manualVerified ? ' · Verified (manual)' : ''}</p> : null}
           <p className="mt-1 text-xs leading-4 text-slate-300">{card.error || 'No set or card number was found.'}</p>
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={onRetry} className="h-9 rounded-full bg-white px-3 text-xs font-semibold text-slate-950">Retry</button>
@@ -392,21 +396,25 @@ function ScanResult({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
-          <button type="button" onClick={onEditSet} className="truncate text-left text-xs text-teal-200">{header}</button>
-          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${id?.setConfidence === 'high' ? 'bg-emerald-400/15 text-emerald-200' : 'bg-amber-400/15 text-amber-100'}`}>
-            {id?.manualVerified ? 'Verified (manual)' : id?.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
-          </span>
-          <button type="button" onClick={onVariant} className="shrink-0 text-[10px] font-semibold text-slate-300">Variant</button>
-          <div className="flex gap-1">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <p className="truncate text-sm font-semibold">{name}</p>
+              <TraitBadges card={id} />
+            </div>
+            <button type="button" onClick={onEditSet} className="mt-0.5 block max-w-full text-left text-xs leading-4 text-teal-200">{header}</button>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${id?.setConfidence === 'high' ? 'bg-emerald-400/15 text-emerald-200' : 'bg-amber-400/15 text-amber-100'}`}>
+              {id?.manualVerified ? 'Verified (manual)' : id?.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+            </span>
             <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
             <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <p className="truncate text-sm font-semibold">{name}</p>
-          <TraitBadges card={id} />
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
+          <button type="button" onClick={onVariant} className="text-[10px] font-semibold text-slate-300">Variant</button>
         </div>
-        <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
             value={card.holdingKind === 'raw' ? card.condition : 'graded'}

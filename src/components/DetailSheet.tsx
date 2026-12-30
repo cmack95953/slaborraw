@@ -11,6 +11,7 @@ import { PriceTile } from './PriceTile'
 import { Sheet } from './Sheet'
 import { TraitBadges } from './TraitBadges'
 import { VerdictBadge } from './VerdictBadge'
+import { PregradePanel } from './PregradePanel'
 
 export function DetailSheet({
   card,
@@ -26,6 +27,9 @@ export function DetailSheet({
   onRetry,
   onSearch,
   onEditSet,
+  onPregrade,
+  onListEbay,
+  pregrading,
 }: {
   card: QueueCard | null
   settings: RoiSettings
@@ -40,10 +44,13 @@ export function DetailSheet({
   onRetry?: () => void
   onSearch?: () => void
   onEditSet?: () => void
+  onPregrade?: () => void
+  onListEbay?: () => void
+  pregrading?: boolean
 }) {
   const analysis = card?.analysis ?? null
   const roi = analysis ? computeRoi(analysis, settings) : null
-  const verdict = analysis && roi ? computeVerdict(analysis, roi) : null
+  const verdict = analysis && roi ? computeVerdict(analysis, roi, card?.pregrade, settings) : null
   const psa = analysis ? formatPsaEntryString(analysis.identification) : ''
   const manual = analysis ? formatPsaManualFields(analysis.identification) : null
   const links = analysis ? verifyLinks(analysis.identification) : null
@@ -143,6 +150,14 @@ export function DetailSheet({
           <div className="rounded-2xl bg-[#0f172a] p-3">Net 10<div className="font-semibold text-white">{formatMoney(roi.netPsa10)}</div></div>
           <div className="rounded-2xl bg-[#0f172a] p-3">Net 9<div className="font-semibold text-white">{formatMoney(roi.netPsa9)}</div></div>
         </div>
+      ) : null}
+      {analysis && !analysis.identification.slabbed && onPregrade ? (
+        <PregradePanel pregrade={card?.pregrade ?? null} busy={Boolean(pregrading)} onRun={onPregrade} />
+      ) : null}
+      {analysis && onListEbay ? (
+        <button type="button" onClick={onListEbay} className="mt-3 h-12 w-full rounded-2xl bg-teal-300 text-sm font-semibold text-slate-950">
+          List on eBay
+        </button>
       ) : null}
       {psa ? <CopyBlock label="PSA item entry" value={psa} /> : null}
       {manual ? (
