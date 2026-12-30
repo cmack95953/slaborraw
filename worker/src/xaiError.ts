@@ -1,4 +1,4 @@
-export const AI_CREDITS_MESSAGE = 'AI credits ran out. Top up in the xAI console, then tap Retry.'
+export const AI_CREDITS_MESSAGE = 'Scanning is paused: the AI service SlabOrRaw uses is out of credits. Add credits at console.x.ai.'
 
 export function friendlyXaiError(status: number, raw: string): string {
   const text = raw.toLowerCase()

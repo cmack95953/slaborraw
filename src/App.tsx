@@ -110,6 +110,16 @@ export default function App() {
   }, [queue, ready, demoMode])
 
   useEffect(() => {
+    const locked = unlocked && (tab === 'snap' || reviewOpen)
+    document.documentElement.classList.toggle('scanner-active', locked)
+    document.body.classList.toggle('scanner-active', locked)
+    return () => {
+      document.documentElement.classList.remove('scanner-active')
+      document.body.classList.remove('scanner-active')
+    }
+  }, [unlocked, tab, reviewOpen])
+
+  useEffect(() => {
     historyRef.current = history
   }, [history])
 

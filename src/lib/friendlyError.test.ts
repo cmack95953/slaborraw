@@ -8,5 +8,6 @@ describe('provider errors', () => {
     expect(friendlyXaiError(402, raw)).toBe(AI_CREDITS_MESSAGE)
     expect(friendlyScanError(raw)).toBe(AI_CREDITS_MESSAGE)
     expect(friendlyScanError(raw)).not.toContain('123e4567')
+    expect(AI_CREDITS_MESSAGE).toContain('console.x.ai')
   })
 })

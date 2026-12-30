@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   ios: {
     contentInset: 'never',
-    scrollEnabled: true,
+    scrollEnabled: false,
     backgroundColor: '#0f172a',
   },
   plugins: {

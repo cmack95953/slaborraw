@@ -13,6 +13,22 @@ html, body {
   overscroll-behavior: none;
 }
 
+html.scanner-active,
+html.scanner-active body,
+html.scanner-active #root {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+html.scanner-active body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+
 html.native-shell,
 html.native-shell body {
   overscroll-behavior: none;
