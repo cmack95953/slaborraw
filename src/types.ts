@@ -137,6 +137,7 @@ export interface QueueCard {
   status: CardStatus
   error: string | null
   images: string[]
+  stockImage?: boolean
   textOverride: string
   textOnly: string
   analysis: CardAnalysis | null

@@ -50,6 +50,7 @@ export function CardTile({
           ) : (
             <div className="skeleton h-full w-full" />
           )}
+          {card.stockImage ? <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[9px] font-semibold text-white">Stock image</span> : null}
         </button>
         <div className="min-w-0 flex-1">
           <button type="button" onClick={onOpen} className="flex w-full items-start justify-between gap-2 text-left">

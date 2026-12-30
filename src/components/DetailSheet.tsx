@@ -59,7 +59,10 @@ export function DetailSheet({
     <Sheet open={Boolean(card)} title={card?.previewName || analysis?.identification.playerOrPokemon || 'Card'} onClose={onClose}>
       {card?.images[0] ? (
         <div className="mb-3 flex justify-center">
-          <img src={card.images[0]} alt="" className="h-52 w-[148px] rounded-2xl object-cover ring-1 ring-white/10" />
+          <div className="relative">
+            <img src={card.images[0]} alt="" className="h-52 w-[148px] rounded-2xl object-cover ring-1 ring-white/10" />
+            {card.stockImage ? <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">Stock image</span> : null}
+          </div>
         </div>
       ) : null}
       {card ? (

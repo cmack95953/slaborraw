@@ -44,7 +44,7 @@ export function ReviewScans({
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-44">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-44">
         {cards.map((card) => {
           const id = card.analysis?.identification ?? card.previewIdentification
           const expanded = openId === card.id
@@ -52,8 +52,9 @@ export function ReviewScans({
             <SwipeRow key={card.id} onDelete={() => onRemove(card.id)} className="mb-2 rounded-2xl">
             <article className="rounded-2xl bg-[#1e293b] p-3">
               <div className="flex items-center gap-3">
-                <button type="button" onClick={() => onOpen(card.id)} className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0f172a]">
+                <button type="button" onClick={() => onOpen(card.id)} className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0f172a]">
                   {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+                  {card.stockImage ? <span className="absolute inset-x-0 bottom-0 bg-black/70 text-center text-[8px] font-semibold text-slate-100">Stock image</span> : null}
                 </button>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">

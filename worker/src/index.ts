@@ -5,6 +5,7 @@ import { cardQuery } from './prompt'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
 import { rankSets, type SetSuggestion } from './setCatalog'
+import { lookupCardImage } from './cardImage'
 import { callGrok, extractJson } from './xai'
 import { friendlyXaiError, looksLikeRawProviderError } from './xaiError'
 import { runPregrade } from './pregrade'
@@ -167,15 +168,34 @@ export default {
       const player = (url.searchParams.get('player') || '').trim().slice(0, 60)
       const year = (url.searchParams.get('year') || '').trim().slice(0, 8)
       if (q.length < 2) return json({ suggestions: [] }, 200, cors)
-      const cacheKey = `setsuggest:${q.toLowerCase()}|${sport}|${year}`
+      const cacheKey = `setsuggest2:${q.toLowerCase()}|${sport}|${year}`
       const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
-      if (cached) return json({ suggestions: JSON.parse(cached) }, 200, cors)
+      if (cached) {
+        const parsed = JSON.parse(cached) as SetSuggestion[]
+        if (parsed.length) return json({ suggestions: parsed }, 200, cors)
+      }
       let suggestions = rankSets(q, { sport, year, player })
       if (suggestions.length < 3 && env.XAI_API_KEY) {
         suggestions = await fallbackSets(env, q, sport, year, suggestions)
       }
-      if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(suggestions), { expirationTtl: 60 * 60 * 24 * 14 })
+      if (env.SLABORRAW_KV && suggestions.length) {
+        await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(suggestions), { expirationTtl: 60 * 60 * 24 })
+      }
       return json({ suggestions }, 200, cors)
+    }
+
+    if (url.pathname === '/cards/image' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const image = await lookupCardImage({
+        year: (url.searchParams.get('year') || '').trim().slice(0, 8),
+        set: (url.searchParams.get('set') || '').trim().slice(0, 80),
+        player: (url.searchParams.get('player') || '').trim().slice(0, 60),
+        number: (url.searchParams.get('number') || '').trim().slice(0, 24),
+        variant: (url.searchParams.get('variant') || '').trim().slice(0, 40),
+        sport: (url.searchParams.get('sport') || '').trim().slice(0, 24),
+      }, env)
+      return json(image, 200, cors)
     }
 
     if (url.pathname === '/sets/card' && request.method === 'GET') {

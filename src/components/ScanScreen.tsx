@@ -159,8 +159,8 @@ export function ScanScreen({
   const current = cards[index] ?? null
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#0b1220] text-white">
-      <div ref={viewRef} className="relative h-[66dvh] overflow-hidden bg-black" onClick={() => void snap()}>
+    <div className="fixed inset-0 z-40 flex h-[100dvh] flex-col overflow-hidden bg-[#0b1220] text-white">
+      <div ref={viewRef} className="relative min-h-0 flex-1 overflow-hidden bg-black" onClick={() => void snap()}>
         <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
         <div className="pointer-events-none absolute inset-0">
           <div
@@ -209,7 +209,7 @@ export function ScanScreen({
         ) : null}
       </div>
 
-      <section className="flex h-[34dvh] flex-col rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
+      <section className="flex max-h-[48dvh] shrink-0 flex-col overflow-hidden rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
         {error ? (
           <div className="mb-2 rounded-2xl bg-black/40 p-3 text-center text-sm">
             <p>{error}</p>
@@ -233,7 +233,7 @@ export function ScanScreen({
           <p className="flex flex-1 items-center justify-center text-sm text-slate-400">Scan to begin</p>
         ) : (
           <div
-            className="mt-2 min-h-0 flex-1"
+            className="mt-2 min-h-0 overflow-y-auto overscroll-contain"
             onTouchStart={(event) => {
               touchX.current = event.changedTouches[0]?.clientX ?? null
             }}
@@ -392,6 +392,7 @@ function ScanResult({
     <div className="flex gap-3">
       <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
         {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+        {card.stockImage ? <span className="absolute inset-x-0 top-0 bg-black/70 px-0.5 text-center text-[8px] font-semibold leading-3 text-slate-100">Stock image</span> : null}
         <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{languageBadge(id?.language)}</span>
       </div>
       <div className="min-w-0 flex-1">

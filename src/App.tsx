@@ -10,7 +10,7 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, ebayConnectUrl, ebayStatus, isDemoQuery, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode } from './lib/api'
+import { analyzeCard, ebayConnectUrl, ebayStatus, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode } from './lib/api'
 import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
 import { DEMO_ANALYSES } from './lib/demoData'
 import { EbayListSheet } from './components/EbayListSheet'
@@ -108,6 +108,16 @@ export default function App() {
     if (!ready || demoMode) return
     void persist(queue)
   }, [queue, ready, demoMode])
+
+  useEffect(() => {
+    const locked = unlocked && (tab === 'snap' || reviewOpen)
+    document.documentElement.classList.toggle('scanner-active', locked)
+    document.body.classList.toggle('scanner-active', locked)
+    return () => {
+      document.documentElement.classList.remove('scanner-active')
+      document.body.classList.remove('scanner-active')
+    }
+  }, [unlocked, tab, reviewOpen])
 
   useEffect(() => {
     historyRef.current = history
@@ -793,6 +803,22 @@ export default function App() {
     setSearchTarget(null)
     setTab('snap')
     void priceManualCard(id, identification)
+    const existing = queueRef.current.find((card) => card.id === id)
+    if (passcode && !demoMode && !existing?.images.some((src) => src.startsWith('blob:') || src.startsWith('data:'))) {
+      void lookupCardImage(passcode, {
+        year: identification.year,
+        set: [identification.manufacturer, identification.setName].filter(Boolean).join(' '),
+        player: identification.playerOrPokemon,
+        number: identification.cardNumber,
+        variant: identification.officialParallel || undefined,
+        sport: identification.sportOrCategory,
+      }).then((image) => {
+        if (!image.imageUrl) return
+        const current = queueRef.current.find((card) => card.id === id)
+        if (current?.images.some((src) => src.startsWith('blob:') || src.startsWith('data:'))) return
+        patch(id, { images: [image.imageUrl], stockImage: true })
+      }).catch(() => undefined)
+    }
     return null
   }
 
@@ -1102,6 +1128,7 @@ function newCard(image: string, awaitingBack: boolean): QueueCard {
     condition: 'nm',
     lotName: null,
     addedToCollection: false,
+    stockImage: false,
     pregrade: null,
     pregradePending: false,
     retakeGuidance: [],
