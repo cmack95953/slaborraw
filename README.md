@@ -1,2 +1,109 @@
-# slaborraw
-SlabOrRaw: PSA grading ROI and submission assistant for sports cards and Pokémon
+# SlabOrRaw
+
+SlabOrRaw is a personal side project for Colin McCracken: a mobile-first PSA grading ROI and submission assistant for sports cards and Pokémon TCG. It is not affiliated with Ripz, PSA, Topps, Panini, or The Pokémon Company.
+
+Upload a photo (or paste card details). The app identifies the card, pulls **live** Raw / PSA 9 / PSA 10 comps, calculates grading ROI from your fee settings, and gives a **GRADE / BORDERLINE / SELL RAW** verdict. It does **not** pre-grade physical condition.
+
+Live site: [https://cmack95953.github.io/slaborraw/](https://cmack95953.github.io/slaborraw/)
+
+Until the Worker is deployed, open [https://cmack95953.github.io/slaborraw/?demo=1](https://cmack95953.github.io/slaborraw/?demo=1) and choose **View example data**. Demo cards are labeled **EXAMPLE DATA**.
+
+## Architecture
+
+- **Frontend:** Vite + React + TypeScript + Tailwind, deployed to GitHub Pages at `/slaborraw/`.
+- **Backend:** Cloudflare Worker `slaborraw-api` in `/worker`. It holds secrets and calls the xAI Responses API with **grok-4.7** (vision + `web_search`). The model id is the `MODEL` var in `worker/wrangler.toml`.
+- **Passcode gate:** the UI sends `X-App-Passcode`. The Worker returns 401 for a wrong passcode. A correct passcode is remembered on the device for 30 days.
+
+The Worker never uses static price knowledge. Every analysis asks Grok to search live sources (eBay sold listings, 130point, PriceCharting, PSA Auction Prices, and current checklists).
+
+## Local development
+
+```bash
+npm install
+npm run dev
+```
+
+The Vite app runs at `http://localhost:5173/slaborraw/`.
+
+```bash
+npm test
+npm run lint
+npm run build
+```
+
+To talk to a local Worker:
+
+```bash
+cd worker
+npm install
+cp .dev.vars.example .dev.vars   # fill in XAI_API_KEY and APP_PASSCODE
+npx wrangler dev
+```
+
+Then create a root `.env.local`:
+
+```bash
+VITE_API_URL=http://localhost:8787
+```
+
+## Point the frontend at the Worker
+
+Edit **one** of these:
+
+1. `DEFAULT_API_URL` in [`src/config.ts`](src/config.ts)
+2. `VITE_API_URL` at build time (GitHub Actions env, or `.env.local`)
+
+Default placeholder:
+
+```
+https://slaborraw-api.YOUR_SUBDOMAIN.workers.dev
+```
+
+After you know your workers.dev subdomain, set that URL and push to `main` so Pages rebuilds.
+
+## Deploy the Worker
+
+Do this yourself; the frontend deploy does not publish the Worker.
+
+```bash
+cd worker
+npm install
+npx wrangler secret put XAI_API_KEY
+npx wrangler secret put APP_PASSCODE
+npx wrangler deploy
+```
+
+`wrangler.toml` already sets:
+
+```toml
+[vars]
+MODEL = "grok-4.7"
+```
+
+Change `MODEL` if you need a different vision + tools model. grok-4.7 is the default because it accepts image input and the Responses API `web_search` tool.
+
+The Worker calls:
+
+```
+POST https://api.grok.com/v1/responses
+Authorization: Bearer $XAI_API_KEY
+
+{
+  "model": "grok-4.7",
+  "input": [
+    { "role": "system", "content": "..." },
+    { "role": "user", "content": [
+      { "type": "input_text", "text": "..." },
+      { "type": "input_image", "image_url": "data:image/jpeg;base64,...", "detail": "high" }
+    ]}
+  ],
+  "tools": [{ "type": "web_search", "enable_image_understanding": true }],
+  "text": { "format": { "type": "json_schema", "name": "card_analysis", "schema": { ... }, "strict": true } }
+}
+```
+
+CORS is limited to `https://cmack95953.github.io` and localhost. Uploads are size-limited; the browser compresses photos to about 1600px JPEG first.
+
+## GitHub Pages
+
+Every push to `main` runs `.github/workflows/pages.yml`, which builds the static app and deploys it with `actions/configure-pages` (`enablement: true`) and `actions/deploy-pages`.

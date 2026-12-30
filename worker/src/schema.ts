@@ -1,0 +1,166 @@
+import { z } from 'zod'
+
+export const confidenceSchema = z.enum(['high', 'medium', 'low'])
+export const sourceTagSchema = z.enum(['exact', 'estimated'])
+export const sportSchema = z.enum([
+  'Baseball',
+  'Football',
+  'Basketball',
+  'Hockey',
+  'Soccer',
+  'Pokemon',
+  'Other',
+])
+
+export const priceCompSchema = z.object({
+  average: z.number().nullable(),
+  saleCount: z.number().int().nonnegative(),
+  sourceTag: sourceTagSchema,
+  estimationMethod: z.string().nullable(),
+})
+
+export const cardAnalysisSchema = z.object({
+  identification: z.object({
+    year: z.string().min(1),
+    manufacturer: z.string().min(1),
+    setName: z.string().min(1),
+    subsetInsert: z.string().nullable(),
+    cardNumber: z.string(),
+    playerOrPokemon: z.string().min(1),
+    officialParallel: z.string().nullable(),
+    printRun: z.string().nullable(),
+    sportOrCategory: sportSchema,
+    language: z.string().nullable(),
+    rarityArtType: z.string().nullable(),
+    isRookie: z.boolean(),
+    confidence: confidenceSchema,
+    alternatives: z.array(z.string()),
+  }),
+  psaEntryString: z.string(),
+  psaManual: z.object({
+    year: z.string(),
+    brandSet: z.string(),
+    cardNumber: z.string(),
+    playerVariety: z.string(),
+    serialNumberedTo: z.string(),
+  }),
+  comps: z.object({
+    raw: priceCompSchema,
+    psa9: priceCompSchema,
+    psa10: priceCompSchema,
+    confidence: confidenceSchema,
+    sourceUrls: z.array(z.string()),
+    marketNotes: z.array(z.string()),
+  }),
+})
+
+export type CardAnalysis = z.infer<typeof cardAnalysisSchema>
+
+export const analyzeRequestSchema = z.object({
+  images: z.array(z.string()).max(4).default([]),
+  textOverride: z.string().max(2000).optional(),
+  textOnly: z.string().max(4000).optional(),
+})
+
+export const ANALYSIS_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['identification', 'psaEntryString', 'psaManual', 'comps'],
+  properties: {
+    identification: {
+      type: 'object',
+      additionalProperties: false,
+      required: [
+        'year',
+        'manufacturer',
+        'setName',
+        'subsetInsert',
+        'cardNumber',
+        'playerOrPokemon',
+        'officialParallel',
+        'printRun',
+        'sportOrCategory',
+        'language',
+        'rarityArtType',
+        'isRookie',
+        'confidence',
+        'alternatives',
+      ],
+      properties: {
+        year: { type: 'string' },
+        manufacturer: { type: 'string' },
+        setName: { type: 'string' },
+        subsetInsert: { type: ['string', 'null'] },
+        cardNumber: { type: 'string' },
+        playerOrPokemon: { type: 'string' },
+        officialParallel: { type: ['string', 'null'] },
+        printRun: { type: ['string', 'null'] },
+        sportOrCategory: {
+          type: 'string',
+          enum: ['Baseball', 'Football', 'Basketball', 'Hockey', 'Soccer', 'Pokemon', 'Other'],
+        },
+        language: { type: ['string', 'null'] },
+        rarityArtType: { type: ['string', 'null'] },
+        isRookie: { type: 'boolean' },
+        confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        alternatives: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    psaEntryString: { type: 'string' },
+    psaManual: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['year', 'brandSet', 'cardNumber', 'playerVariety', 'serialNumberedTo'],
+      properties: {
+        year: { type: 'string' },
+        brandSet: { type: 'string' },
+        cardNumber: { type: 'string' },
+        playerVariety: { type: 'string' },
+        serialNumberedTo: { type: 'string' },
+      },
+    },
+    comps: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['raw', 'psa9', 'psa10', 'confidence', 'sourceUrls', 'marketNotes'],
+      properties: {
+        raw: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['average', 'saleCount', 'sourceTag', 'estimationMethod'],
+          properties: {
+            average: { type: ['number', 'null'] },
+            saleCount: { type: 'integer' },
+            sourceTag: { type: 'string', enum: ['exact', 'estimated'] },
+            estimationMethod: { type: ['string', 'null'] },
+          },
+        },
+        psa9: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['average', 'saleCount', 'sourceTag', 'estimationMethod'],
+          properties: {
+            average: { type: ['number', 'null'] },
+            saleCount: { type: 'integer' },
+            sourceTag: { type: 'string', enum: ['exact', 'estimated'] },
+            estimationMethod: { type: ['string', 'null'] },
+          },
+        },
+        psa10: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['average', 'saleCount', 'sourceTag', 'estimationMethod'],
+          properties: {
+            average: { type: ['number', 'null'] },
+            saleCount: { type: 'integer' },
+            sourceTag: { type: 'string', enum: ['exact', 'estimated'] },
+            estimationMethod: { type: ['string', 'null'] },
+          },
+        },
+        confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        sourceUrls: { type: 'array', items: { type: 'string' } },
+        marketNotes: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+} as const

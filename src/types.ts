@@ -1,0 +1,105 @@
+export type CompSourceTag = 'exact' | 'estimated'
+export type Confidence = 'high' | 'medium' | 'low'
+export type VerdictKind = 'GRADE' | 'BORDERLINE' | 'SELL_RAW'
+export type CardStatus = 'queued' | 'analyzing' | 'done' | 'error'
+export type SportOrCategory =
+  | 'Baseball'
+  | 'Football'
+  | 'Basketball'
+  | 'Hockey'
+  | 'Soccer'
+  | 'Pokemon'
+  | 'Other'
+
+export interface PriceComp {
+  average: number | null
+  saleCount: number
+  sourceTag: CompSourceTag
+  estimationMethod: string | null
+}
+
+export interface CardIdentification {
+  year: string
+  manufacturer: string
+  setName: string
+  subsetInsert: string | null
+  cardNumber: string
+  playerOrPokemon: string
+  officialParallel: string | null
+  printRun: string | null
+  sportOrCategory: SportOrCategory
+  language: string | null
+  rarityArtType: string | null
+  isRookie: boolean
+  confidence: Confidence
+  alternatives: string[]
+}
+
+export interface PsaManualFields {
+  year: string
+  brandSet: string
+  cardNumber: string
+  playerVariety: string
+  serialNumberedTo: string
+}
+
+export interface CardAnalysis {
+  identification: CardIdentification
+  psaEntryString: string
+  psaManual: PsaManualFields
+  comps: {
+    raw: PriceComp
+    psa9: PriceComp
+    psa10: PriceComp
+    confidence: Confidence
+    sourceUrls: string[]
+    marketNotes: string[]
+  }
+}
+
+export interface RoiSettings {
+  gradingFee: number
+  shippingBuffer: number
+  sellingFeePct: number
+}
+
+export interface RoiResult {
+  netPsa10: number | null
+  netPsa9: number | null
+  totalCostBasis: number | null
+  declaredValue: number | null
+  recommendedTier: PsaTierRecommendation
+  insuranceWarning: boolean
+  insuranceWarningReason: string | null
+}
+
+export interface PsaTierRecommendation {
+  name: string
+  fee: number
+  maxDeclaredValue: number
+  reason: string
+}
+
+export interface VerdictResult {
+  kind: VerdictKind
+  label: string
+  reason: string
+}
+
+export interface QueueCard {
+  id: string
+  status: CardStatus
+  error: string | null
+  images: string[]
+  textOverride: string
+  textOnly: string
+  analysis: CardAnalysis | null
+  example: boolean
+  createdAt: number
+}
+
+export interface AnalyzeRequest {
+  images: string[]
+  textOverride?: string
+  textOnly?: string
+}
