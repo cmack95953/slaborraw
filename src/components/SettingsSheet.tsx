@@ -5,13 +5,17 @@ import { Sheet } from './Sheet'
 export function SettingsSheet({
   open,
   settings,
+  syncKey,
   onClose,
   onChange,
+  onSyncKey,
 }: {
   open: boolean
   settings: RoiSettings
+  syncKey: string
   onClose: () => void
   onChange: (settings: RoiSettings) => void
+  onSyncKey: (key: string) => void
 }) {
   return (
     <Sheet open={open} title="Fees" onClose={onClose}>
@@ -54,6 +58,30 @@ export function SettingsSheet({
           className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-[#0f172a] px-3 text-white"
         />
       </label>
+      <div className="mt-5 rounded-2xl bg-[#0f172a] p-3">
+        <p className="text-sm font-semibold text-white">Sync key</p>
+        <p className="mt-1 text-xs leading-5 text-slate-400">This private key keeps History the same on your phone and computer. It is separate from the app passcode.</p>
+        <p className="mt-2 break-all font-mono text-xs text-emerald-200">{syncKey}</p>
+        <button
+          type="button"
+          onClick={() => void navigator.clipboard.writeText(syncKey)}
+          className="mt-3 h-11 w-full rounded-2xl bg-white text-sm font-semibold text-slate-950"
+        >
+          Copy
+        </button>
+        <label className="mt-3 block text-sm text-slate-300">
+          Enter key on another device
+          <input
+            defaultValue=""
+            placeholder="Paste sync key"
+            onBlur={(event) => {
+              const next = event.target.value.trim()
+              if (next.length >= 32) onSyncKey(next)
+            }}
+            className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-[#1e293b] px-3 text-white"
+          />
+        </label>
+      </div>
     </Sheet>
   )
 }

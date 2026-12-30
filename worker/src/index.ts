@@ -1,6 +1,7 @@
 import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './schema'
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
 import { runPipeline, type PipelineEvent } from './pipeline'
+import { handleHistory } from './history'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -14,6 +15,8 @@ interface Env {
   IDENTIFY_MODEL?: string
   RESEARCH_MODEL?: string
   ALLOWED_ORIGINS?: string
+  HISTORY_DB?: D1Database
+  THUMBS?: R2Bucket
 }
 
 const hits = new Map<string, number[]>()
@@ -28,6 +31,13 @@ export default {
     }
 
     const url = new URL(request.url)
+
+    if (url.pathname.startsWith('/history')) {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const historyResponse = await handleHistory(request, env, url, cors)
+      if (historyResponse) return historyResponse
+    }
 
     if (url.pathname === '/health' && request.method === 'GET') {
       const auth = await authorize(request, env)
@@ -216,8 +226,8 @@ function corsHeaders(origin: string | null, env: Env): HeadersInit {
   const allowOrigin = origin && allowed.includes(origin) ? origin : allowed[0]
   return {
     'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-App-Passcode',
+    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-App-Passcode, X-Sync-Key',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   }

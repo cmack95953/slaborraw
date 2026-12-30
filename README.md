@@ -84,7 +84,24 @@ MODEL = "grok-4.20-0309-non-reasoning"
 
 The Worker first identifies the card with a vision call and no web search, then runs checklist verification, raw comps, and PSA 9/10 comps in parallel. It streams stages as NDJSON. Do not add a `[limits] cpu_ms` block on the Cloudflare free plan.
 
-After pulling this redesign, redeploy the Worker. The live site will keep using the old single-call pipeline until you do.
+After pulling Worker changes, redeploy the Worker.
+
+## History sync
+
+History stays in IndexedDB if sync is down. Cloud backup uses D1 for records and R2 for ~400px JPEG thumbnails. The sync key is separate from the app passcode and is stored hashed.
+
+```bash
+cd worker
+npx wrangler d1 create slaborraw-history
+npx wrangler r2 bucket create slaborraw-thumbs
+```
+
+Paste the D1 `database_id` into `worker/wrangler.toml`, then:
+
+```bash
+npx wrangler d1 migrations apply slaborraw-history --remote
+npx wrangler deploy
+```
 
 CORS is limited to `https://cmack95953.github.io` and localhost. Uploads are size-limited; the browser compresses photos to about 1600px JPEG first.
 

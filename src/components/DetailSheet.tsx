@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { formatPsaEntryString, formatPsaManualFields } from '../lib/psaFormatter'
 import { computeRoi, formatMoney } from '../lib/roi'
-import { verifyLinks } from '../lib/searchLinks'
+import { verifyLinks, type SaleGrade } from '../lib/searchLinks'
 import { computeVerdict } from '../lib/verdict'
 import type { QueueCard, RoiSettings } from '../types'
+import { PriceTile } from './PriceTile'
 import { Sheet } from './Sheet'
 import { VerdictBadge } from './VerdictBadge'
 
@@ -12,11 +13,13 @@ export function DetailSheet({
   settings,
   onClose,
   onNote,
+  onPrice,
 }: {
   card: QueueCard | null
   settings: RoiSettings
   onClose: () => void
   onNote: (value: string) => void
+  onPrice?: (grade: SaleGrade) => void
 }) {
   const analysis = card?.analysis ?? null
   const roi = analysis ? computeRoi(analysis, settings) : null
@@ -45,9 +48,9 @@ export function DetailSheet({
       ) : null}
       {analysis ? (
         <div className="grid grid-cols-3 gap-2">
-          <Price label="Raw" value={analysis.comps.raw.average} tag={analysis.comps.raw.sourceTag} />
-          <Price label="PSA 9" value={analysis.comps.psa9.average} tag={analysis.comps.psa9.sourceTag} />
-          <Price label="PSA 10" value={analysis.comps.psa10.average} tag={analysis.comps.psa10.sourceTag} />
+          <PriceTile large label="Raw" grade="raw" value={analysis.comps.raw.average} tag={analysis.comps.raw.sourceTag} onOpen={onPrice} />
+          <PriceTile large label="PSA 9" grade="psa9" value={analysis.comps.psa9.average} tag={analysis.comps.psa9.sourceTag} onOpen={onPrice} />
+          <PriceTile large label="PSA 10" grade="psa10" value={analysis.comps.psa10.average} tag={analysis.comps.psa10.sourceTag} onOpen={onPrice} />
         </div>
       ) : null}
       {roi ? (
@@ -92,16 +95,6 @@ export function DetailSheet({
         </label>
       ) : null}
     </Sheet>
-  )
-}
-
-function Price({ label, value, tag }: { label: string; value: number | null; tag: string }) {
-  return (
-    <div className="rounded-2xl bg-[#0f172a] p-3">
-      <p className="text-[11px] text-slate-400">{label}</p>
-      <p className="text-lg font-semibold text-white">{formatMoney(value)}</p>
-      <p className="text-[10px] text-slate-500">{tag === 'exact' ? 'Exact' : 'Estimated'}</p>
-    </div>
   )
 }
 

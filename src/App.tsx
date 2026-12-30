@@ -1,10 +1,15 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Camera, Download, LayoutGrid, Rows3, Settings2 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Camera, Download, History, LayoutGrid, Rows3, ScanLine, Settings2 } from 'lucide-react'
 import { CardTile } from './components/CardTile'
+import { HistoryPanel } from './components/HistoryPanel'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY } from './config'
 import { analyzeCard, isDemoQuery, verifyPasscode } from './lib/api'
-import { blobToDataUrl, compressImage, hashBlob } from './lib/compress'
+import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
+import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
+import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory } from './lib/sync'
+import { ensureSyncKey, saveSyncKey } from './lib/syncKey'
+import type { SaleGrade } from './lib/searchLinks'
 import { loadCards, loadImage, saveCards, saveImage, type StoredCard } from './lib/db'
 import { demoQueue } from './lib/demoData'
 import { downloadText, psaExportLines, queueToCsv } from './lib/export'
@@ -15,6 +20,7 @@ import type { QueueCard, RoiSettings } from './types'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((mod) => ({ default: mod.SettingsSheet })))
+const PriceSheet = lazy(() => import('./components/PriceSheet').then((mod) => ({ default: mod.PriceSheet })))
 
 export default function App() {
   const demoQuery = isDemoQuery()
@@ -25,6 +31,10 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null)
   const [settings, setSettings] = useState<RoiSettings>(() => loadSettings())
   const [queue, setQueue] = useState<QueueCard[]>([])
+  const [history, setHistory] = useState<QueueCard[]>([])
+  const [tab, setTab] = useState<'snap' | 'queue' | 'history'>('snap')
+  const [syncKey, setSyncKey] = useState(() => ensureSyncKey())
+  const [priceTarget, setPriceTarget] = useState<{ cardId: string; grade: SaleGrade } | null>(null)
   const [ready, setReady] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -38,7 +48,9 @@ export default function App() {
   const running = useRef(0)
   const objectUrls = useRef<string[]>([])
 
-  const selected = queue.find((card) => card.id === selectedId) ?? null
+  const selected = queue.find((card) => card.id === selectedId) ?? history.find((card) => card.id === selectedId) ?? null
+  const priceCard = [...queue, ...history].find((card) => card.id === priceTarget?.cardId) ?? null
+  const priceIdentity = priceCard?.analysis?.identification ?? priceCard?.previewIdentification ?? null
 
   useEffect(() => {
     saveSettings(settings)
@@ -51,8 +63,11 @@ export default function App() {
       if (cards.length) setQueue(cards)
       else if (demoQuery) {
         setDemoMode(true)
-        setQueue(demoQueue())
+        const demo = demoQueue()
+        setQueue(demo)
+        setHistory(demo.filter((card) => card.analysis))
       }
+      void bootHistory(cards)
       setReady(true)
     })
     return () => {
@@ -65,6 +80,11 @@ export default function App() {
     if (!ready || demoMode) return
     void persist(queue)
   }, [queue, ready, demoMode])
+
+  useEffect(() => {
+    if (!ready || !unlocked || demoMode || !passcode) return
+    void bootHistory(queueRef.current)
+  }, [ready, unlocked, demoMode, passcode, syncKey])
 
   useEffect(() => {
     if (!unlocked || demoMode || !passcode) return
@@ -122,7 +142,9 @@ export default function App() {
             ),
         },
       )
-      patch(card.id, { status: 'done', analysis, error: null, stage: null, stageLabel: null, previewName: analysis.identification.playerOrPokemon })
+      const finished = { ...card, status: 'done' as const, analysis, error: null, stage: null, stageLabel: null, previewName: analysis.identification.playerOrPokemon }
+      patch(card.id, finished)
+      void rememberHistory(finished)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Analysis failed'
       if (message === 'Passcode rejected') {
@@ -189,7 +211,73 @@ export default function App() {
   function enterDemo() {
     setDemoMode(true)
     setUnlocked(true)
-    setQueue(demoQueue())
+    const demo = demoQueue()
+    setQueue(demo)
+    setHistory(demo.filter((card) => card.analysis))
+  }
+
+  async function bootHistory(queueCards: QueueCard[]) {
+    const local = await loadHistory().catch(() => [])
+    const migrated = queueCards
+      .filter((card) => card.analysis || card.previewName)
+      .map((card) => ({ id: card.id, updatedAt: card.createdAt, deleted: false, card }))
+    const mergedLocal = mergeHistory(local, migrated)
+    await putHistoryMany(mergedLocal).catch(() => undefined)
+    setHistory(mergedLocal.filter((record) => !record.deleted).map((record) => record.card))
+
+    if (!passcode || demoMode) return
+    try {
+      const remote = await pullHistory(passcode, syncKey)
+      const merged = mergeHistory(mergedLocal, remote)
+      for (const record of merged) {
+        if (!record.deleted && !record.card.images.length) {
+          const thumb = await pullThumb(passcode, syncKey, record.id)
+          if (thumb) record.card = { ...record.card, images: [thumb] }
+        }
+      }
+      await putHistoryMany(merged)
+      setHistory(merged.filter((record) => !record.deleted).map((record) => record.card))
+      for (const record of mergedLocal) {
+        if (!record.card.example) void uploadHistory(record)
+      }
+    } catch {
+      // Offline or Worker sync is down; IndexedDB history still works.
+    }
+  }
+
+  async function rememberHistory(card: QueueCard) {
+    const record: HistoryRecord = { id: card.id, updatedAt: Date.now(), deleted: false, card }
+    setHistory((current) => [card, ...current.filter((item) => item.id !== card.id)])
+    await putHistory(record).catch(() => undefined)
+    void uploadHistory(record)
+  }
+
+  async function uploadHistory(record: HistoryRecord) {
+    if (!passcode || record.card.example) return
+    try {
+      let thumbBase64: string | undefined
+      const src = record.card.images[0]
+      if (src) {
+        const blob = await (await fetch(src)).blob()
+        const thumb = await makeThumb(blob)
+        thumbBase64 = (await blobToDataUrl(thumb)).split(',')[1]
+      }
+      await pushHistory(passcode, syncKey, { ...record, card: { ...record.card, images: [] } }, thumbBase64)
+    } catch {
+      // Keep the local History copy if upload fails.
+    }
+  }
+
+  async function removeHistory(id: string) {
+    const record: HistoryRecord = {
+      id,
+      updatedAt: Date.now(),
+      deleted: true,
+      card: history.find((card) => card.id === id) ?? queue[0],
+    }
+    setHistory((current) => current.filter((card) => card.id !== id))
+    await putHistory(record).catch(() => undefined)
+    if (passcode) void deleteRemoteHistory(passcode, syncKey, id).catch(() => undefined)
   }
 
   function flash(message: string) {
@@ -213,7 +301,7 @@ export default function App() {
   }
 
   return (
-    <div className="mx-auto min-h-dvh max-w-lg pb-28">
+    <div className="mx-auto min-h-dvh max-w-lg pb-36">
       <header className="glass sticky top-0 z-30 border-b border-white/5 px-4 pb-3 safe-top">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -232,6 +320,21 @@ export default function App() {
           <p className="mb-3 rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">EXAMPLE DATA — sample cards, not live comps.</p>
         ) : null}
 
+        {tab === 'history' ? (
+          <HistoryPanel
+            cards={history}
+            settings={settings}
+            onOpen={setSelectedId}
+            onDelete={(id) => void removeHistory(id)}
+            onExport={() => {
+              void navigator.clipboard.writeText(psaExportLines(history).join('\n'))
+              downloadText('slaborraw-history.csv', queueToCsv(history, settings), 'text/csv')
+              flash('History exported')
+            }}
+          />
+        ) : null}
+
+        {tab === 'snap' ? (
         <section className="rounded-[28px] border border-white/8 bg-[#1e293b] p-4">
           <button
             type="button"
@@ -251,9 +354,13 @@ export default function App() {
           <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files); event.target.value = '' }} />
           <input ref={backRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files, true); event.target.value = '' }} />
         </section>
+        ) : null}
 
+        {tab !== 'history' ? (
+        <>
         <div className="mt-4 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Queue</h2>
+          <button type="button" onClick={() => setQueue([])} className="mr-auto ml-3 text-xs text-slate-400">Clear queue</button>
           <div className="flex gap-2">
             <button type="button" onClick={() => setTableView((value) => !value)} className="rounded-full border border-white/10 p-2 text-slate-200">
               {tableView ? <LayoutGrid size={16} /> : <Rows3 size={16} />}
@@ -267,22 +374,39 @@ export default function App() {
 
         <div className="mt-3 space-y-3">
           {tableView ? <CompactTable queue={queue} settings={settings} onOpen={setSelectedId} /> : null}
-          {!tableView && queue.map((card) => <CardTile key={card.id} card={card} settings={settings} onOpen={() => setSelectedId(card.id)} />)}
+          {!tableView && queue.map((card) => (
+            <CardTile
+              key={card.id}
+              card={card}
+              settings={settings}
+              onOpen={() => setSelectedId(card.id)}
+              onPrice={(grade) => setPriceTarget({ cardId: card.id, grade })}
+            />
+          ))}
           {!queue.length ? <p className="py-10 text-center text-sm text-slate-500">Snap a card to start the queue.</p> : null}
         </div>
+        </>
+        ) : null}
       </main>
 
-      <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-4 pt-3 safe-bottom">
-        <div className="mx-auto flex max-w-lg items-center gap-2">
-          <button type="button" onClick={() => fileRef.current?.click()} className="h-14 flex-1 rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950">
-            Snap
-          </button>
-          {addBackId ? (
-            <button type="button" onClick={() => backRef.current?.click()} className="h-14 rounded-2xl border border-white/10 px-4 text-sm font-semibold text-white">
-              Add back
-            </button>
-          ) : null}
+      <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-3 pt-2 safe-bottom">
+        <div className="mx-auto grid max-w-lg grid-cols-3 gap-2">
+          <TabButton active={tab === 'snap'} label="Snap" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
+          <TabButton active={tab === 'queue'} label="Queue" icon={<Rows3 size={16} />} onClick={() => setTab('queue')} />
+          <TabButton active={tab === 'history'} label="History" icon={<History size={16} />} onClick={() => setTab('history')} />
         </div>
+        {tab === 'snap' ? (
+          <div className="mx-auto mt-2 flex max-w-lg items-center gap-2">
+            <button type="button" onClick={() => fileRef.current?.click()} className="h-12 flex-1 rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950">
+              Snap
+            </button>
+            {addBackId ? (
+              <button type="button" onClick={() => backRef.current?.click()} className="h-12 rounded-2xl border border-white/10 px-4 text-sm font-semibold text-white">
+                Add back
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </nav>
 
       {toast ? <div className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-sm font-medium text-slate-950">{toast}</div> : null}
@@ -293,10 +417,35 @@ export default function App() {
           settings={settings}
           onClose={() => setSelectedId(null)}
           onNote={(value) => selected && patch(selected.id, { textOverride: value })}
+          onPrice={(grade) => selected && setPriceTarget({ cardId: selected.id, grade })}
         />
-        <SettingsSheet open={settingsOpen} settings={settings} onClose={() => setSettingsOpen(false)} onChange={setSettings} />
+        <PriceSheet card={priceIdentity} grade={priceTarget?.grade ?? null} onClose={() => setPriceTarget(null)} />
+        <SettingsSheet
+          open={settingsOpen}
+          settings={settings}
+          syncKey={syncKey}
+          onClose={() => setSettingsOpen(false)}
+          onChange={setSettings}
+          onSyncKey={(key) => {
+            saveSyncKey(key)
+            setSyncKey(key)
+          }}
+        />
       </Suspense>
     </div>
+  )
+}
+
+function TabButton({ active, label, icon, onClick }: { active: boolean; label: string; icon: ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex h-11 items-center justify-center gap-1 rounded-2xl text-xs font-semibold ${active ? 'bg-white text-slate-950' : 'text-slate-300'}`}
+    >
+      {icon}
+      {label}
+    </button>
   )
 }
 
