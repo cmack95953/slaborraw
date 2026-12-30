@@ -4,6 +4,7 @@ import { changeSinceLastRefresh, heldGradeLabel, latestPriceUpdate, priceForHold
 import { updatedLabel } from '../lib/relativeTime'
 import { REFRESH_CONFIRM_AFTER, REFRESH_COST_PER_CARD } from '../config'
 import type { QueueCard } from '../types'
+import { SwipeRow } from './SwipeRow'
 
 type SortKey = 'value' | 'date' | 'name'
 
@@ -16,6 +17,7 @@ export function CollectionPanel({
   onExport,
   onRefresh,
   onCancelRefresh,
+  onRemove,
 }: {
   cards: QueueCard[]
   refreshing: boolean
@@ -25,6 +27,7 @@ export function CollectionPanel({
   onExport: () => void
   onRefresh: () => void
   onCancelRefresh: () => void
+  onRemove: (id: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<'all' | 'pokemon' | 'sports'>('all')
@@ -155,7 +158,8 @@ export function CollectionPanel({
 
       <div className="mt-3 grid grid-cols-2 gap-2">
         {rows.map((card) => (
-          <button key={card.id} type="button" onClick={() => onOpen(card.id)} className="rounded-2xl bg-[#1e293b] p-2 text-left">
+          <SwipeRow key={card.id} onDelete={() => onRemove(card.id)} className="rounded-2xl">
+          <button type="button" onClick={() => onOpen(card.id)} className="w-full rounded-2xl bg-[#1e293b] p-2 text-left">
             <div className="aspect-[2.5/3.5] overflow-hidden rounded-xl bg-[#0f172a]">
               {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
             </div>
@@ -166,6 +170,7 @@ export function CollectionPanel({
             </p>
             <p className="mt-1 text-[11px] text-slate-500">{updatedLabel(card.priceUpdatedAt)}</p>
           </button>
+          </SwipeRow>
         ))}
       </div>
       {!rows.length ? <p className="py-8 text-center text-sm text-slate-500">No cards in the collection yet.</p> : null}

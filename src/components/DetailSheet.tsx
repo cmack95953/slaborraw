@@ -6,6 +6,7 @@ import { computeVerdict } from '../lib/verdict'
 import { heldGradeLabel, priceForHolding } from '../lib/collection'
 import { updatedLabel } from '../lib/relativeTime'
 import type { HoldingKind, QueueCard, RoiSettings } from '../types'
+import { psaPriceNote } from '../lib/compNote'
 import { PriceTile } from './PriceTile'
 import { Sheet } from './Sheet'
 import { TraitBadges } from './TraitBadges'
@@ -22,6 +23,8 @@ export function DetailSheet({
   refreshingPrice,
   onRemove,
   onVariant,
+  onRetry,
+  onSearch,
 }: {
   card: QueueCard | null
   settings: RoiSettings
@@ -33,6 +36,8 @@ export function DetailSheet({
   refreshingPrice?: boolean
   onRemove?: () => void
   onVariant?: () => void
+  onRetry?: () => void
+  onSearch?: () => void
 }) {
   const analysis = card?.analysis ?? null
   const roi = analysis ? computeRoi(analysis, settings) : null
@@ -102,6 +107,14 @@ export function DetailSheet({
           <VerdictBadge kind={verdict.kind} label={verdict.label} />
           <p className="text-sm leading-5 text-slate-300">{verdict.reason}</p>
         </div>
+      ) : card?.status === 'error' ? (
+        <div className="mb-3 space-y-2">
+          <p className="text-sm leading-5 text-rose-200">{card.error || 'Could not identify this card.'}</p>
+          <div className="flex gap-2">
+            {onRetry ? <button type="button" onClick={onRetry} className="h-11 flex-1 rounded-xl bg-white text-sm font-semibold text-slate-950">Retry</button> : null}
+            {onSearch ? <button type="button" onClick={onSearch} className="h-11 flex-1 rounded-xl border border-white/15 text-sm font-semibold text-white">Search</button> : null}
+          </div>
+        </div>
       ) : (
         <p className="mb-3 text-sm text-slate-400">{card?.stageLabel || 'Research is still running.'}</p>
       )}
@@ -111,8 +124,8 @@ export function DetailSheet({
       {analysis ? (
         <div className="grid grid-cols-3 gap-2">
           <PriceTile large label="Raw" grade="raw" value={analysis.comps.raw.average} tag={analysis.comps.raw.sourceTag} onOpen={onPrice} />
-          <PriceTile large label="PSA 9" grade="psa9" value={analysis.comps.psa9.average} tag={analysis.comps.psa9.sourceTag} onOpen={onPrice} />
-          <PriceTile large label="PSA 10" grade="psa10" value={analysis.comps.psa10.average} tag={analysis.comps.psa10.sourceTag} onOpen={onPrice} />
+          <PriceTile large label="PSA 9" grade="psa9" value={analysis.comps.psa9.average} note={psaPriceNote(analysis.comps.psa9, 'psa9')} tag={analysis.comps.psa9.sourceTag} onOpen={onPrice} />
+          <PriceTile large label="PSA 10" grade="psa10" value={analysis.comps.psa10.average} note={psaPriceNote(analysis.comps.psa10, 'psa10')} tag={analysis.comps.psa10.sourceTag} onOpen={onPrice} />
         </div>
       ) : null}
       {roi && !analysis?.identification.slabbed ? (

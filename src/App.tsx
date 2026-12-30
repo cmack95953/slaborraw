@@ -56,6 +56,7 @@ export default function App() {
   const [reviewOpen, setReviewOpen] = useState(false)
   const [searchTarget, setSearchTarget] = useState<string | 'new' | null>(null)
   const [variantId, setVariantId] = useState<string | null>(null)
+  const [undo, setUndo] = useState<{ card: QueueCard; where: 'queue' | 'collection' } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const queueRef = useRef<QueueCard[]>([])
   const historyRef = useRef<QueueCard[]>([])
@@ -416,6 +417,40 @@ export default function App() {
     window.setTimeout(() => setToast(null), 2200)
   }
 
+  function retryCard(id: string) {
+    patch(id, { status: 'queued', error: null, stage: null, stageLabel: 'Queued', analysis: null, previewName: null, previewIdentification: null, previewComps: null })
+  }
+
+  function removeQueueCard(id: string) {
+    const card = queueRef.current.find((item) => item.id === id)
+    if (!card) return
+    setQueue((current) => current.filter((item) => item.id !== id))
+    setUndo({ card, where: 'queue' })
+    setToast('Scan removed')
+    window.setTimeout(() => setUndo((current) => (current?.card.id === id ? null : current)), 5000)
+  }
+
+  function removeCollectionCard(id: string) {
+    const card = historyRef.current.find((item) => item.id === id)
+    if (!card) return
+    void removeHistory(id)
+    setUndo({ card, where: 'collection' })
+    setToast('Removed from collection')
+    window.setTimeout(() => setUndo((current) => (current?.card.id === id ? null : current)), 5000)
+  }
+
+  function undoRemove() {
+    if (!undo) return
+    if (undo.where === 'queue') setQueue((current) => [undo.card, ...current.filter((card) => card.id !== undo.card.id)])
+    else {
+      setHistory((current) => [undo.card, ...current.filter((card) => card.id !== undo.card.id)])
+      void putHistory({ id: undo.card.id, updatedAt: Date.now(), deleted: false, card: undo.card })
+      if (passcode) void pushHistory(passcode, syncKey, { id: undo.card.id, updatedAt: Date.now(), deleted: false, card: undo.card }).catch(() => undefined)
+    }
+    setUndo(null)
+    setToast(null)
+  }
+
   async function copySummary() {
     const lines = psaExportLines(queue)
     await navigator.clipboard.writeText(lines.join('\n'))
@@ -505,7 +540,8 @@ export default function App() {
           onSearch={() => setSearchTarget('new')}
           onReview={() => setReviewOpen(true)}
           onEdit={(id) => setSearchTarget(id)}
-          onRemove={(id) => setQueue((current) => current.filter((card) => card.id !== id))}
+          onRemove={removeQueueCard}
+          onRetry={retryCard}
           onCondition={(id, condition: RawCondition) => patch(id, { condition, holdingKind: 'raw' })}
           onGraded={(id) => patch(id, { holdingKind: 'psa10', holdingLabel: 'PSA 10' })}
           onQuantity={(id, quantity) => patch(id, { quantity })}
@@ -518,7 +554,7 @@ export default function App() {
           cards={scanCards}
           onBack={() => setReviewOpen(false)}
           onOpen={setSelectedId}
-          onRemove={(id) => setQueue((current) => current.filter((card) => card.id !== id))}
+          onRemove={removeQueueCard}
           onQuantity={(id, quantity) => patch(id, { quantity })}
           onCreateLot={() => {
             const name = window.prompt('Lot name')?.trim()
@@ -540,7 +576,7 @@ export default function App() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">SlabOrRaw</p>
-            <h1 className="text-xl font-semibold tracking-tight text-white">Snap desk</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-white">SlabOrRaw</h1>
           </div>
           <button type="button" onClick={() => setSettingsOpen(true)} className="flex h-11 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 text-sm text-white">
             <Settings2 size={16} />
@@ -565,6 +601,7 @@ export default function App() {
             onOpen={setSelectedId}
             onRefresh={() => void refreshCollectionPrices()}
             onCancelRefresh={cancelRefresh}
+            onRemove={removeCollectionCard}
             onExport={() => {
               void navigator.clipboard.writeText(psaExportLines(history).join('\n'))
               downloadText('slaborraw-collection.csv', queueToCsv(history, settings), 'text/csv')
@@ -598,6 +635,9 @@ export default function App() {
               settings={settings}
               onOpen={() => setSelectedId(card.id)}
               onPrice={(grade) => setPriceTarget({ cardId: card.id, grade })}
+              onRetry={() => retryCard(card.id)}
+              onSearch={() => setSearchTarget(card.id)}
+              onRemove={() => removeQueueCard(card.id)}
             />
           ))}
           {!queue.length ? <p className="py-10 text-center text-sm text-slate-500">Snap a card to start the queue.</p> : null}
@@ -617,7 +657,12 @@ export default function App() {
       </nav>
       ) : null}
 
-      {toast ? <div className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-sm font-medium text-slate-950">{toast}</div> : null}
+      {toast ? (
+        <div className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-white px-4 py-2 text-sm font-medium text-slate-950">
+          <span>{toast}</span>
+          {undo ? <button type="button" onClick={undoRemove} className="font-semibold text-emerald-700">Undo</button> : null}
+        </div>
+      ) : null}
 
       <Suspense fallback={null}>
         <DetailSheet
@@ -637,7 +682,9 @@ export default function App() {
           onVariant={() => selected && setVariantId(selected.id)}
           onRefreshPrice={() => selected && void refreshOneCard(selected.id)}
           refreshingPrice={Boolean(selected && refreshingId === selected.id)}
-          onRemove={() => selected && void removeHistory(selected.id)}
+          onRemove={() => selected && (history.some((card) => card.id === selected.id) ? removeCollectionCard(selected.id) : removeQueueCard(selected.id))}
+          onRetry={() => selected && retryCard(selected.id)}
+          onSearch={() => selected && setSearchTarget(selected.id)}
         />
         <VariantPicker
           open={Boolean(variantId)}

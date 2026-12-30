@@ -8,6 +8,8 @@ export function PriceTile({
   value,
   tag,
   large = false,
+  pending = false,
+  note,
   onOpen,
 }: {
   label: string
@@ -15,6 +17,8 @@ export function PriceTile({
   value: number | null
   tag?: string
   large?: boolean
+  pending?: boolean
+  note?: string | null
   onOpen?: (grade: SaleGrade) => void
 }) {
   const body = (
@@ -23,12 +27,12 @@ export function PriceTile({
         <p className={`${large ? 'text-[11px]' : 'text-[10px]'} uppercase tracking-wide text-slate-500`}>{label}</p>
         {onOpen ? <ChevronRight size={12} className="text-slate-500" /> : null}
       </div>
-      {value == null ? (
+      {value == null && pending ? (
         <div className="skeleton mt-1 h-4 w-12 rounded" />
       ) : (
-        <p className={`${large ? 'text-lg' : 'text-sm'} font-semibold text-white`}>{formatMoney(value)}</p>
+        <p className={`${large ? 'text-lg' : 'text-sm'} font-semibold text-white`}>{value == null ? '—' : formatMoney(value)}</p>
       )}
-      {tag ? <p className="text-[10px] text-slate-400">{tag === 'exact' ? 'Exact' : 'Estimated'}</p> : null}
+      {note ? <p className="text-[10px] leading-3 text-amber-200">{note}</p> : tag ? <p className="text-[10px] text-slate-400">{tag === 'exact' ? 'Exact' : 'Estimated'}</p> : null}
     </>
   )
 

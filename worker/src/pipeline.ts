@@ -18,6 +18,7 @@ import {
   cardQuery,
 } from './prompt'
 import { callGrok, extractJson, type JsonSchemaFormat } from './xai'
+import { fillFromRaw, labelNoPsaSales, missingPrice, NO_PSA_SALES } from './compsFallback'
 
 const identificationSchema = cardAnalysisSchema.shape.identification
 
@@ -79,6 +80,9 @@ export async function runPipeline(
   emit({ type: 'stage', stage: 'identifying', label: 'Identifying' })
   const identified = await identifyCard(input, hint)
   identified.card = normalizeTraits(identified.card)
+  if (!identified.card.playerOrPokemon.trim() || !identified.card.setName.trim() || !identified.card.year.trim()) {
+    throw new Error('Could not read the set or card number. A toploader or glare may be hiding the card. Retry, or search manually.')
+  }
   timings.identify = identified.ms
   emit({
     type: 'identified',
@@ -133,6 +137,13 @@ export async function runPipeline(
   timings.raw = raw.ms
   timings.graded = graded.ms
 
+  const filled = await fillMissingPrices(input, cardQuery(keepTraits(checklist.card, identified.card)), raw, graded)
+  raw.comp = filled.raw
+  graded.psa9 = filled.psa9
+  graded.psa10 = filled.psa10
+  raw.notes = filled.rawNotes
+  graded.notes = filled.gradedNotes
+
   emit({ type: 'partial', comps: { raw: raw.comp } })
   emit({ type: 'partial', comps: { psa9: graded.psa9, psa10: graded.psa10 } })
   emit({ type: 'stage', stage: 'calculating', label: 'Calculating' })
@@ -162,6 +173,7 @@ export async function runPipeline(
         ...graded.citations,
       ]),
       marketNotes: uniqueNotes([
+        graded.notes.includes(NO_PSA_SALES) || raw.notes.includes(NO_PSA_SALES) ? NO_PSA_SALES : '',
         ...checklist.notes,
         ...raw.notes,
         ...graded.notes,
@@ -189,18 +201,88 @@ async function identifyCard(input: PipelineInput, hint: string) {
     .filter(Boolean)
     .join('\n\n')
 
-  const result = await callStructured({
-    apiKey: input.apiKey,
-    model: input.identifyModel,
-    system: IDENTIFY_PROMPT,
-    text,
-    images: input.images,
-    imageDetail: 'high',
-    search: false,
-    format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
-    schema: identificationSchema,
-  })
-  return { card: result.data, ms: result.ms }
+  try {
+    const result = await callStructured({
+      apiKey: input.apiKey,
+      model: input.identifyModel,
+      system: IDENTIFY_PROMPT,
+      text,
+      images: input.images,
+      imageDetail: 'high',
+      search: false,
+      format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
+      schema: identificationSchema,
+    })
+    if (result.data.playerOrPokemon.trim() && result.data.setName.trim() && result.data.year.trim()) {
+      return { card: result.data, ms: result.ms }
+    }
+  } catch {
+    // Retry once. Toploader glare often makes the first read incomplete.
+  }
+
+  try {
+    const retry = await callStructured({
+      apiKey: input.apiKey,
+      model: input.identifyModel,
+      system: `${IDENTIFY_PROMPT}\nThe first read failed or was incomplete. Look again through any toploader, sleeve, or glare. Return the best readable year, set, player, and card number.`,
+      text,
+      images: input.images,
+      imageDetail: 'high',
+      search: false,
+      format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
+      schema: identificationSchema,
+    })
+    return { card: retry.data, ms: retry.ms }
+  } catch {
+    throw new Error('Could not read the set or card number. A toploader or glare may be hiding the card. Retry, or search manually.')
+  }
+}
+
+async function fillMissingPrices(
+  input: PipelineInput,
+  query: string,
+  raw: Awaited<ReturnType<typeof fetchRaw>>,
+  graded: Awaited<ReturnType<typeof fetchGraded>>,
+) {
+  let rawComp = raw.comp
+  let psa9 = graded.psa9
+  let psa10 = graded.psa10
+  const rawNotes = [...raw.notes]
+  const gradedNotes = [...graded.notes]
+
+  if (missingPrice(rawComp) || missingPrice(psa9) || missingPrice(psa10)) {
+    try {
+      const fallback = await callStructured({
+        apiKey: input.apiKey,
+        model: input.researchModel,
+        system: `Price this card when exact sold comps are thin or missing. Search sold listings first, then active listings, then comparable parallels or similar players. Never use memorized prices. If there are no PSA sales, still return estimated PSA 9 and PSA 10 prices and include "No PSA sales yet" in marketNotes. Do not return null averages when any sold listing, active listing, or comparable exists.`,
+        text: `Fill missing raw, PSA 9, and PSA 10 prices for: ${query}`,
+        search: true,
+        format: { name: 'reprice', schema: REPRICE_JSON_SCHEMA },
+        schema: repriceSchema,
+      })
+      if (missingPrice(rawComp) && fallback.data.raw.average != null) rawComp = fallback.data.raw
+      if (missingPrice(psa9) && fallback.data.psa9.average != null) psa9 = fallback.data.psa9
+      if (missingPrice(psa10) && fallback.data.psa10.average != null) psa10 = fallback.data.psa10
+      rawNotes.push(...fallback.data.marketNotes)
+      gradedNotes.push(...fallback.data.marketNotes)
+    } catch {
+      // Keep the first-pass comps and estimate below when a raw price exists.
+    }
+  }
+
+  const estimated = fillFromRaw(rawComp, psa9, psa10)
+  if (estimated.filled) {
+    psa9 = labelNoPsaSales(estimated.psa9, 'raw comps')
+    psa10 = labelNoPsaSales(estimated.psa10, 'raw comps')
+    gradedNotes.push(NO_PSA_SALES)
+  } else if (missingPrice(graded.psa9) || missingPrice(graded.psa10)) {
+    if (!missingPrice(psa9)) psa9 = labelNoPsaSales(psa9, psa9.estimationMethod || 'available listings')
+    if (!missingPrice(psa10)) psa10 = labelNoPsaSales(psa10, psa10.estimationMethod || 'available listings')
+    gradedNotes.push(NO_PSA_SALES)
+  }
+
+  return { raw: rawComp, psa9, psa10, rawNotes, gradedNotes }
 }
 
 async function verifyChecklist(
@@ -291,7 +373,13 @@ export async function fetchVariantComps(input: Pick<PipelineInput, 'apiKey' | 'r
     format: { name: 'reprice', schema: REPRICE_JSON_SCHEMA },
     schema: repriceSchema,
   })
-  return result.data
+  const filled = fillFromRaw(result.data.raw, result.data.psa9, result.data.psa10)
+  return {
+    ...result.data,
+    psa9: filled.filled ? labelNoPsaSales(filled.psa9, 'raw comps') : result.data.psa9,
+    psa10: filled.filled ? labelNoPsaSales(filled.psa10, 'raw comps') : result.data.psa10,
+    marketNotes: filled.filled ? [...result.data.marketNotes, NO_PSA_SALES] : result.data.marketNotes,
+  }
 }
 
 export async function fetchHeldPrice(input: Pick<PipelineInput, 'apiKey' | 'researchModel'>, query: string, gradeLabel: string) {

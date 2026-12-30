@@ -1,6 +1,6 @@
 export type CompSourceTag = 'exact' | 'estimated'
 export type Confidence = 'high' | 'medium' | 'low'
-export type VerdictKind = 'GRADE' | 'BORDERLINE' | 'SELL_RAW'
+export type VerdictKind = 'GRADE' | 'BORDERLINE' | 'SELL_RAW' | 'HOLD_RAW'
 export type CardStatus = 'queued' | 'analyzing' | 'done' | 'error'
 export type AnalyzeStage = 'identifying' | 'checklist' | 'raw' | 'graded' | 'calculating'
 export type SportOrCategory =

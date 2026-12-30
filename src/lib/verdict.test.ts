@@ -70,6 +70,16 @@ describe('verdict engine', () => {
     expect(verdict.kind).toBe('GRADE')
   })
 
+  it('holds a brand-new card raw when PSA sales are missing', () => {
+    const analysis = analysisWith(40, 48, 120)
+    analysis.comps.psa9 = { average: 48, saleCount: 0, sourceTag: 'estimated', estimationMethod: 'No PSA sales yet. Estimated from raw sold comps at about 1.2x raw.' }
+    analysis.comps.psa10 = { average: 120, saleCount: 0, sourceTag: 'estimated', estimationMethod: 'No PSA sales yet. Estimated from raw sold comps at about 3x raw.' }
+    analysis.comps.marketNotes = ['No PSA sales yet']
+    const verdict = computeVerdict(analysis, computeRoi(analysis, DEFAULT_SETTINGS))
+    expect(verdict.kind).toBe('HOLD_RAW')
+    expect(verdict.label).toBe('TOO NEW, HOLD RAW')
+  })
+
   it('returns SELL RAW for weak pitcher/veteran multipliers', () => {
     const analysis = analysisWith(20, 22, 30, ['Pitcher autos have lower PSA 10 multipliers'])
     const verdict = computeVerdict(analysis, computeRoi(analysis, DEFAULT_SETTINGS))

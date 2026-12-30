@@ -58,6 +58,7 @@ export default {
           ok: true,
           identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
           researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
+          apiVersion: 'comps-v3',
         },
         200,
         cors,
@@ -114,7 +115,7 @@ export default {
 
       const { images, textOverride, textOnly } = parsed.data
       const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? (raw as { cacheKey: string }).cacheKey.slice(0, 128)
+        ? `v3:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
         : ''
 
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {

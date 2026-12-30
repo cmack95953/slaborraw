@@ -21,12 +21,12 @@ export const priceCompSchema = z.object({
 
 export const cardAnalysisSchema = z.object({
   identification: z.object({
-    year: z.string().min(1),
-    manufacturer: z.string().min(1),
-    setName: z.string().min(1),
+    year: z.string(),
+    manufacturer: z.string(),
+    setName: z.string(),
     subsetInsert: z.string().nullable(),
     cardNumber: z.string(),
-    playerOrPokemon: z.string().min(1),
+    playerOrPokemon: z.string(),
     officialParallel: z.string().nullable(),
     printRun: z.string().nullable(),
     sportOrCategory: sportSchema,

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, X } from 'lucide-react'
 import { marketPrice } from '../lib/collection'
 import { formatMoney } from '../lib/roi'
 import type { QueueCard } from '../types'
+import { SwipeRow } from './SwipeRow'
 import { TraitBadges } from './TraitBadges'
 
 export function ReviewScans({
@@ -45,20 +46,21 @@ export function ReviewScans({
           const id = card.analysis?.identification ?? card.previewIdentification
           const expanded = openId === card.id
           return (
-            <article key={card.id} className="mb-2 rounded-2xl bg-[#1e293b] p-3">
+            <SwipeRow key={card.id} onDelete={() => onRemove(card.id)} className="mb-2 rounded-2xl">
+            <article className="rounded-2xl bg-[#1e293b] p-3">
               <div className="flex items-center gap-3">
                 <button type="button" onClick={() => onOpen(card.id)} className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0f172a]">
                   {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
                 </button>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <p className="truncate font-semibold">{id?.playerOrPokemon || card.previewName || card.stageLabel || 'Scanning'}</p>
+                    <p className="truncate font-semibold">{card.status === 'error' ? 'Could not identify' : id?.playerOrPokemon || card.previewName || card.stageLabel || 'Scanning'}</p>
                     <TraitBadges card={id} />
                   </div>
                   <button type="button" onClick={() => onVariant(card.id)} className="truncate text-left text-xs text-teal-200">
                     #{id?.cardNumber || '—'} · {id?.officialParallel || id?.setName || 'Unknown set'}{id?.isAuto ? ' Auto' : ''}
                   </button>
-                  <p className="text-sm text-teal-200">MKT {formatMoney(marketPrice(card), 2)}</p>
+                  <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
                 </div>
                 <button type="button" onClick={() => onRemove(card.id)} aria-label="Remove scan" className="h-9 w-9 rounded-full bg-white/5">
                   <X size={16} className="mx-auto" />
@@ -81,6 +83,7 @@ export function ReviewScans({
                 </p>
               ) : null}
             </article>
+            </SwipeRow>
           )
         })}
         {!cards.length ? <p className="py-16 text-center text-sm text-slate-400">No scans yet.</p> : null}

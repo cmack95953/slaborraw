@@ -33,6 +33,8 @@ Use the printed set and parallel names when visible. If a serial is visible, pri
 Pokemon: include card number like "223/197", rarity/art type, and language.
 If the photo shows a graded slab, read the label only: slabbed true, grader PSA/BGS/SGC/CGC/TAG/other, grade normalized to the number such as "10" or "9.5", and certNumber if legible. Do not guess a grade for a raw card. Raw cards stay slabbed false with grader, grade, and certNumber null.
 
+Cards are often photographed in a toploader, sleeve, or with glare. Read through the plastic. Use the player name, team, logo, serial stamp, and any visible card number even if the set name is partly hidden. Do not return blank year, set, or player when those can be read. If the card number is partly cut off, return the visible characters and put the fuller guess in alternatives.
+
 Look carefully for an autograph, relic, patch, and serial stamp. A colored parallel with a visible signature is an autograph card, not the plain parallel.
 - isAuto true only when a signature is visible, whether the autograph is on-card or on a sticker. autoType may be null. Do not treat on-card versus sticker as different cards.
 - isRelic true when a memorabilia swatch, patch, or relic window is visible. relicType is "patch", "relic", or "memorabilia". Otherwise isRelic false and relicType null.
@@ -62,15 +64,21 @@ Return JSON only:
   "notes": []
 }
 
-sourceTag is "exact" only when recent sold comps exist for this exact card. Otherwise estimate and set sourceTag to "estimated" with estimationMethod.`
+sourceTag is "exact" only when recent sold comps exist for this exact card. Otherwise estimate and set sourceTag to "estimated" with estimationMethod.
+
+If there are no sold comps, do not return a null average. Fall back in this order and name the basis in estimationMethod:
+1. Recent raw sold comps for this exact card.
+2. Current active listings for this exact card.
+3. Comparable parallels of the same player and set, or the same parallel for a similar player.
+Only use null when none of those exist.`
 
 export const GRADED_COMPS_PROMPT = `Search live sold listings for PSA 9 and PSA 10 prices of this exact card. Use eBay sold listings, 130point, PriceCharting, and PSA Auction Prices. Never use memorized prices.
 If the card is an autograph, relic, or patch, use only graded comps for that autograph or memorabilia card. Never use the non-auto or non-relic parallel.
 
-If exact graded sales are missing, especially for low-numbered cards (/5 /10 /25 /50) or brand-new releases:
-1. Use exact raw sales times realistic multipliers (~1.1-1.3x PSA 9, ~2.5-4x PSA 10, varying by sport/Pokemon/era).
-2. Compare adjacent print runs of the same player/Pokemon in the same set.
-3. Compare equivalent-tier players/Pokemon from the same set.
+If exact PSA sales are missing, especially for low-numbered cards (/5 /10 /25 /50) or brand-new releases, do not return null averages. Fall back in this order and put "No PSA sales yet" plus the basis in estimationMethod:
+1. Raw sold comps for this exact card, times realistic multipliers (~1.1-1.3x PSA 9, ~2.5-4x PSA 10).
+2. Active raw or graded listings for this exact card.
+3. Comparable parallels of the same player, or the same parallel for a similar player in the same set.
 
 Return JSON only:
 {

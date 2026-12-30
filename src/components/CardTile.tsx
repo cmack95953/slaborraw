@@ -4,7 +4,9 @@ import { computeRoi, formatMoney } from '../lib/roi'
 import type { SaleGrade } from '../lib/searchLinks'
 import { computeVerdict } from '../lib/verdict'
 import type { QueueCard, RoiSettings } from '../types'
+import { psaPriceNote } from '../lib/compNote'
 import { PriceTile } from './PriceTile'
+import { SwipeRow } from './SwipeRow'
 import { VerdictBadge } from './VerdictBadge'
 
 export function CardTile({
@@ -12,11 +14,17 @@ export function CardTile({
   settings,
   onOpen,
   onPrice,
+  onRetry,
+  onSearch,
+  onRemove,
 }: {
   card: QueueCard
   settings: RoiSettings
   onOpen: () => void
   onPrice?: (grade: SaleGrade) => void
+  onRetry?: () => void
+  onSearch?: () => void
+  onRemove?: () => void
 }) {
   const reduce = useReducedMotion()
   const analysis = card.analysis
@@ -26,8 +34,9 @@ export function CardTile({
   const raw = analysis?.comps.raw.average ?? card.previewComps?.raw?.average ?? null
   const psa9 = analysis?.comps.psa9.average ?? card.previewComps?.psa9?.average ?? null
   const psa10 = analysis?.comps.psa10.average ?? card.previewComps?.psa10?.average ?? null
+  const pending = card.status === 'queued' || card.status === 'analyzing'
 
-  return (
+  const body = (
     <motion.div
       layout={!reduce}
       initial={reduce ? false : { opacity: 0, y: 10 }}
@@ -54,10 +63,20 @@ export function CardTile({
           </button>
           {card.example ? <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-amber-300">Example data</p> : null}
           <div className="mt-3 grid grid-cols-3 gap-1.5">
-            <PriceTile label="Raw" grade="raw" value={raw} tag={analysis?.comps.raw.sourceTag ?? card.previewComps?.raw?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
-            <PriceTile label="PSA 9" grade="psa9" value={psa9} tag={analysis?.comps.psa9.sourceTag ?? card.previewComps?.psa9?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
-            <PriceTile label="PSA 10" grade="psa10" value={psa10} tag={analysis?.comps.psa10.sourceTag ?? card.previewComps?.psa10?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
+            <PriceTile label="Raw" grade="raw" value={raw} pending={pending} tag={analysis?.comps.raw.sourceTag ?? card.previewComps?.raw?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
+            <PriceTile label="PSA 9" grade="psa9" value={psa9} pending={pending} note={psaPriceNote(analysis?.comps.psa9 ?? card.previewComps?.psa9, 'psa9')} tag={analysis?.comps.psa9.sourceTag ?? card.previewComps?.psa9?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
+            <PriceTile label="PSA 10" grade="psa10" value={psa10} pending={pending} note={psaPriceNote(analysis?.comps.psa10 ?? card.previewComps?.psa10, 'psa10')} tag={analysis?.comps.psa10.sourceTag ?? card.previewComps?.psa10?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
           </div>
+          {card.status === 'error' ? (
+            <div className="mt-3 space-y-2">
+              <p className="text-sm leading-5 text-rose-200">{card.error || 'Could not identify this card.'}</p>
+              <div className="flex gap-2">
+                {onRetry ? <button type="button" onClick={onRetry} className="h-10 flex-1 rounded-xl bg-white text-sm font-semibold text-slate-950">Retry</button> : null}
+                {onSearch ? <button type="button" onClick={onSearch} className="h-10 flex-1 rounded-xl border border-white/15 text-sm font-semibold text-white">Search</button> : null}
+                {onRemove ? <button type="button" onClick={onRemove} className="h-10 rounded-xl bg-rose-500/20 px-3 text-sm font-semibold text-rose-100">Remove</button> : null}
+              </div>
+            </div>
+          ) : null}
           <div className="mt-2 flex gap-3 text-xs">
             <span className={tone(roi?.netPsa10)}>Net 10 {formatMoney(roi?.netPsa10)}</span>
             <span className={tone(roi?.netPsa9)}>Net 9 {formatMoney(roi?.netPsa9)}</span>
@@ -66,6 +85,9 @@ export function CardTile({
       </div>
     </motion.div>
   )
+
+  if (!onRemove) return body
+  return <SwipeRow onDelete={onRemove}>{body}</SwipeRow>
 }
 
 function StatusChip({ card }: { card: QueueCard }) {
