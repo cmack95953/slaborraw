@@ -9,6 +9,9 @@ export function friendlyXaiError(status: number, raw: string): string {
     || text.includes('available credits')
     || text.includes('insufficient')
     || text.includes('quota')
+    || text.includes('permission-denied')
+    || text.includes('permission denied')
+    || (status === 403 && (text.includes('credit') || text.includes('spending') || text.includes('permission')))
   ) {
     return AI_CREDITS_MESSAGE
   }

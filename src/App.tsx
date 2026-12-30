@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Download, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
+import { Download, Home, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
+import { HomeScreen } from './components/HomeScreen'
+import { CardLookupPage } from './components/CardLookupPage'
 import { CardTile } from './components/CardTile'
 import { CollectionPanel } from './components/CollectionPanel'
 import { ManualSearch } from './components/ManualSearch'
@@ -10,7 +12,7 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, ebayConnectUrl, ebayStatus, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode } from './lib/api'
+import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
 import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
 import { DEMO_ANALYSES } from './lib/demoData'
 import { EbayListSheet } from './components/EbayListSheet'
@@ -28,7 +30,7 @@ import { downloadText, psaExportLines, queueToCsv } from './lib/export'
 import { computeRoi, formatMoney } from './lib/roi'
 import { computeVerdict } from './lib/verdict'
 import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings } from './lib/storage'
-import type { CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
+import type { CardAnalysis, CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((mod) => ({ default: mod.SettingsSheet })))
@@ -45,7 +47,16 @@ export default function App() {
   const [settings, setSettings] = useState<RoiSettings>(() => loadSettings())
   const [queue, setQueue] = useState<QueueCard[]>([])
   const [history, setHistory] = useState<QueueCard[]>([])
-  const [tab, setTab] = useState<'snap' | 'queue' | 'collection'>('snap')
+  const [tab, setTab] = useState<'home' | 'snap' | 'queue' | 'collection'>('home')
+  const [lookup, setLookup] = useState<null | {
+    identification: CardIdentification
+    imageUrl: string | null
+    stockImage: boolean
+    comps: CardAnalysis['comps'] | null
+    sales: RecentSale[]
+    error: string | null
+    busy: boolean
+  }>(null)
   const [syncKey, setSyncKey] = useState(() => ensureSyncKey())
   const [priceTarget, setPriceTarget] = useState<{ cardId: string; grade: SaleGrade } | null>(null)
   const [ready, setReady] = useState(false)
@@ -822,6 +833,104 @@ export default function App() {
     return null
   }
 
+  function identificationFromSearch(card: SearchCard): CardIdentification {
+    return {
+      ...identificationFromManualLookup({
+        setQuery: [card.year, card.setName || card.title].filter(Boolean).join(' '),
+        player: card.player || card.title,
+        cardNumber: card.cardNumber || '—',
+        picked: card.setName ? { label: card.title, year: card.year, manufacturer: '', setName: card.setName, sport: 'Other' } : null,
+      }, null),
+      year: card.year,
+      setName: card.setName || card.title,
+      playerOrPokemon: card.player || card.title,
+      cardNumber: card.cardNumber,
+    }
+  }
+
+  async function loadLookup(identification: CardIdentification, imageUrl: string | null) {
+    setLookup({ identification, imageUrl, stockImage: Boolean(imageUrl), comps: null, sales: [], error: null, busy: true })
+    if (!passcode || demoMode) {
+      setLookup((current) => current ? { ...current, busy: false, error: demoMode ? 'EXAMPLE DATA — sample cards, not live comps.' : 'Unlock the desk to price this card.' } : current)
+      return
+    }
+    try {
+      const [comps, sales, image] = await Promise.all([
+        repriceCard(passcode, identification),
+        fetchRecentSales(passcode, {
+          year: identification.year,
+          set: identification.setName,
+          player: identification.playerOrPokemon,
+          number: identification.cardNumber,
+          variant: identification.officialParallel || undefined,
+        }),
+        imageUrl ? Promise.resolve({ imageUrl, source: 'search' }) : lookupCardImage(passcode, {
+          year: identification.year,
+          set: identification.setName,
+          player: identification.playerOrPokemon,
+          number: identification.cardNumber,
+          sport: identification.sportOrCategory,
+        }),
+      ])
+      setLookup({
+        identification,
+        imageUrl: image.imageUrl,
+        stockImage: Boolean(image.imageUrl),
+        comps,
+        sales,
+        error: null,
+        busy: false,
+      })
+    } catch (error) {
+      setLookup((current) => current ? { ...current, busy: false, error: friendlyScanError(error instanceof Error ? error.message : 'Pricing failed.') } : current)
+    }
+  }
+
+  async function openSearchCard(card: SearchCard) {
+    await loadLookup(identificationFromSearch(card), card.imageUrl)
+  }
+
+  async function openCert(cert: CertLookup) {
+    const identification: CardIdentification = {
+      ...identificationFromManualLookup({
+        setQuery: [cert.year, cert.setName].filter(Boolean).join(' '),
+        player: cert.player,
+        cardNumber: cert.cardNumber || '—',
+        picked: { label: cert.setName, year: cert.year, manufacturer: '', setName: cert.setName, sport: 'Other' },
+      }, null),
+      officialParallel: cert.variety,
+      slabbed: true,
+      grader: cert.grader,
+      grade: cert.grade,
+      certNumber: cert.certNumber,
+    }
+    await loadLookup(identification, cert.imageUrl)
+  }
+
+  async function addLookupToCollection() {
+    if (!lookup?.comps) {
+      flash('Wait for prices, then add this card.')
+      return
+    }
+    const analysis = analysisFromManualLookup(lookup.identification, lookup.comps)
+    const card = {
+      ...newCard('', false),
+      images: lookup.imageUrl ? [lookup.imageUrl] : [],
+      stockImage: lookup.stockImage,
+      status: 'done' as const,
+      analysis,
+      previewName: lookup.identification.playerOrPokemon,
+      previewIdentification: lookup.identification,
+      holdingKind: lookup.identification.slabbed ? 'other' as const : 'raw' as const,
+      holdingLabel: lookup.identification.slabbed ? `${lookup.identification.grader} ${lookup.identification.grade ?? ''}`.trim() : '',
+      addedToCollection: true,
+    }
+    await rememberHistory(card)
+    flash('Added to collection')
+    setTab('collection')
+    setLookup(null)
+  }
+
   async function commitScans(lotName: string | null) {
     for (const card of scanCards) {
       if (!card.analysis) continue
@@ -844,7 +953,7 @@ export default function App() {
           onFastMode={setFastMode}
           onCapture={(frame) => void handleFiles([frame])}
           onFallback={() => fileRef.current?.click()}
-          onClose={() => setTab('queue')}
+          onClose={() => setTab('home')}
           onSearch={() => setSearchTarget('new')}
           onReview={() => setReviewOpen(true)}
           onEdit={(id) => setSearchTarget(id)}
@@ -887,7 +996,30 @@ export default function App() {
         onSubmit={lookupCard}
       />
       <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files); event.target.value = '' }} />
-      {tab !== 'snap' && !reviewOpen ? (
+      {tab === 'home' && !reviewOpen && !lookup ? (
+        <HomeScreen
+          passcode={passcode || ''}
+          demoMode={demoMode}
+          onScan={() => setTab('snap')}
+          onOpenCard={(card) => void openSearchCard(card)}
+          onOpenCert={(cert) => void openCert(cert)}
+        />
+      ) : null}
+      {lookup && tab === 'home' && !reviewOpen ? (
+        <CardLookupPage
+          identification={lookup.identification}
+          imageUrl={lookup.imageUrl}
+          stockImage={lookup.stockImage}
+          comps={lookup.comps}
+          sales={lookup.sales}
+          error={lookup.error}
+          busy={lookup.busy}
+          onBack={() => setLookup(null)}
+          onAdd={() => void addLookupToCollection()}
+        />
+      ) : null}
+
+      {tab !== 'snap' && tab !== 'home' && !reviewOpen ? (
       <header className="glass sticky top-0 z-30 border-b border-white/5 px-4 pb-3 safe-top">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -902,7 +1034,7 @@ export default function App() {
       </header>
       ) : null}
 
-      {tab !== 'snap' && !reviewOpen ? (
+      {tab !== 'snap' && tab !== 'home' && !reviewOpen ? (
       <main className="px-4 pt-4">
         {demoMode ? (
           <p className="mb-3 rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">EXAMPLE DATA — sample cards, not live comps.</p>
@@ -965,10 +1097,11 @@ export default function App() {
 
       {tab !== 'snap' && !reviewOpen ? (
       <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-3 pt-2 safe-bottom">
-        <div className="mx-auto grid max-w-lg grid-cols-3 gap-2">
-          <TabButton active={false} label="Snap" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
-          <TabButton active={tab === 'queue'} label="Queue" icon={<Rows3 size={16} />} onClick={() => setTab('queue')} />
+        <div className="mx-auto grid max-w-lg grid-cols-4 gap-2">
+          <TabButton active={tab === 'home'} label="Home" icon={<Home size={16} />} onClick={() => { setLookup(null); setTab('home') }} />
+          <TabButton active={false} label="Scan" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
           <TabButton active={tab === 'collection'} label="Collection" icon={<Library size={16} />} onClick={() => setTab('collection')} />
+          <TabButton active={false} label="Settings" icon={<Settings2 size={16} />} onClick={() => setSettingsOpen(true)} />
         </div>
       </nav>
       ) : null}
