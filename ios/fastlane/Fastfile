@@ -1,0 +1,357 @@
+# frozen_string_literal: true
+
+# SlabOrRaw TestFlight.
+#
+# This lane is meant to run from ripz-gg, which already holds:
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8
+#   IOS_DIST_CERT_P12_BASE64, IOS_DIST_CERT_P12_PASSWORD
+# The saved distribution certificate is imported. This lane does not create or
+# revoke certificates. The private key and p12 password are never printed.
+
+require "fileutils"
+require "base64"
+require "openssl"
+require "open3"
+
+APP_IDENTIFIER = "com.colinmccracken.slaborraw"
+APP_NAME = "SlabOrRaw"
+TEAM_ID = "T96JGS96JD"
+DISTRIBUTION_PROFILE_NAME = "SlabOrRawAppStore"
+KEYCHAIN_NAME = "slaborraw_ci_keychain"
+KEYCHAIN_PASSWORD = "slaborraw-ci-keychain"
+IOS_DIR = File.expand_path("..", __dir__)
+PROJECT_PATH = File.join(IOS_DIR, "App/App.xcodeproj")
+TARGET_BLUEPRINT = "504EC3031FED79650016851F"
+
+default_platform(:ios)
+
+platform :ios do
+  desc "Confirm the App Store Connect app record exists. The API cannot create apps."
+  lane :ensure_app do
+    assert_api_key!
+    require_app_record!
+  end
+
+  desc "Archive SlabOrRaw and upload it to TestFlight"
+  lane :beta do
+    assert_api_key!
+    api_key = load_api_key
+    require_app_record!
+
+    version = marketing_version
+    build_number = next_build_number(api_key, version)
+    assign_build_number(build_number)
+    UI.message("Uploading #{APP_NAME} #{version} (#{build_number})")
+
+    profile_name = prepare_signing(api_key, build_number)
+
+    build_app(
+      project: PROJECT_PATH,
+      scheme: "App",
+      configuration: "Release",
+      clean: true,
+      destination: "generic/platform=iOS",
+      export_method: "app-store",
+      export_team_id: TEAM_ID,
+      xcargs: "DEVELOPMENT_TEAM=#{TEAM_ID}",
+      skip_profile_detection: true,
+      output_directory: File.join(IOS_DIR, "App/output"),
+      output_name: "SlabOrRaw",
+      derived_data_path: File.join(IOS_DIR, "DerivedData"),
+      export_options: {
+        method: "app-store",
+        signingStyle: "manual",
+        signingCertificate: "Apple Distribution",
+        teamID: TEAM_ID,
+        provisioningProfiles: {
+          APP_IDENTIFIER => profile_name
+        },
+        manageAppVersionAndBuildNumber: false,
+        uploadSymbols: true
+      }
+    )
+
+    upload_to_testflight(
+      api_key: load_api_key,
+      app_identifier: APP_IDENTIFIER,
+      ipa: lane_context[SharedValues::IPA_OUTPUT_PATH],
+      skip_waiting_for_build_processing: true,
+      skip_submission: true
+    )
+  end
+end
+
+def load_api_key
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_filepath: ENV.fetch("ASC_KEY_PATH"),
+    duration: 1200,
+    in_house: false
+  )
+end
+
+def assert_api_key!
+  key_id = ENV["ASC_KEY_ID"].to_s
+  issuer_id = ENV["ASC_ISSUER_ID"].to_s
+  path = ENV["ASC_KEY_PATH"].to_s
+  unless key_id.match?(/\A[A-Za-z0-9]{10}\z/) && issuer_id.match?(/\A[0-9a-f-]{36}\z/i)
+    UI.user_error!("ASC_KEY_ID and ASC_ISSUER_ID must be repository Actions secrets on ripz-gg.")
+  end
+  UI.user_error!("ASC_KEY_PATH is not set. Install the API key before Fastlane runs.") if path.empty?
+  UI.user_error!("The App Store Connect API key file is missing.") unless File.file?(path)
+end
+
+def require_app_record!
+  app = Spaceship::ConnectAPI::App.find(APP_IDENTIFIER)
+  return app if app
+
+  UI.user_error!(<<~MSG)
+    The App Store Connect app record for #{APP_IDENTIFIER} does not exist.
+    Apple's API cannot create apps. Create the iOS app once:
+      Name: #{APP_NAME}
+      Bundle ID: #{APP_IDENTIFIER}
+      SKU: #{APP_IDENTIFIER}
+    Then re-run the SlabOrRaw TestFlight workflow.
+  MSG
+end
+
+def signing_output_dir
+  File.join(IOS_DIR, "App/output/signing")
+end
+
+def prepare_signing(api_key, build_number)
+  keychain_path = prepare_ci_keychain
+  api_key = load_api_key
+  import_distribution_certificate(keychain_path)
+  certificate_id = installed_distribution_certificate_id(keychain_path)
+  UI.user_error!("The saved distribution p12 does not match a current Apple Distribution certificate.") if certificate_id.nil?
+
+  FileUtils.mkdir_p(signing_output_dir)
+  get_provisioning_profile(
+    api_key: api_key,
+    app_identifier: APP_IDENTIFIER,
+    team_id: TEAM_ID,
+    force: true,
+    cert_id: certificate_id,
+    provisioning_name: DISTRIBUTION_PROFILE_NAME,
+    platform: "ios",
+    output_path: signing_output_dir
+  )
+
+  profile_name = lane_context[SharedValues::SIGH_NAME].to_s
+  profile_name = ENV["SIGH_NAME"].to_s if profile_name.empty?
+  UI.user_error!("sigh did not return a provisioning profile name.") if profile_name.empty?
+
+  update_code_signing_settings(
+    use_automatic_signing: false,
+    path: PROJECT_PATH,
+    team_id: TEAM_ID,
+    targets: ["App"],
+    build_configurations: ["Release"],
+    code_sign_identity: "Apple Distribution",
+    profile_name: profile_name,
+    bundle_identifier: APP_IDENTIFIER
+  )
+  mark_target_manual_signing
+  write_signing_xcconfig(profile_name, build_number)
+  attach_signing_xcconfig_to_app_target
+  profile_name
+end
+
+def prepare_ci_keychain
+  create_keychain(
+    name: KEYCHAIN_NAME,
+    password: KEYCHAIN_PASSWORD,
+    default_keychain: true,
+    unlock: true,
+    timeout: 0,
+    lock_when_sleeps: false,
+    add_to_search_list: true
+  )
+  ENV["MATCH_KEYCHAIN_NAME"] = KEYCHAIN_NAME
+  ENV["MATCH_KEYCHAIN_PASSWORD"] = KEYCHAIN_PASSWORD
+  setup_ci
+
+  path = [
+    File.expand_path("~/Library/Keychains/#{KEYCHAIN_NAME}-db"),
+    File.expand_path("~/Library/Keychains/#{KEYCHAIN_NAME}")
+  ].find { |candidate| File.exist?(candidate) }
+  UI.user_error!("CI keychain #{KEYCHAIN_NAME} was not created.") if path.nil?
+  path
+end
+
+def import_distribution_certificate(keychain_path)
+  base64 = ENV["IOS_DIST_CERT_P12_BASE64"].to_s.strip
+  password = ENV["IOS_DIST_CERT_P12_PASSWORD"].to_s.delete("\r\n").strip
+  if base64.empty? || password.empty?
+    UI.user_error!("IOS_DIST_CERT_P12_BASE64 and IOS_DIST_CERT_P12_PASSWORD must both be set on ripz-gg.")
+  end
+
+  FileUtils.mkdir_p(signing_output_dir)
+  source = write_distribution_p12(base64)
+  legacy = repack_legacy_distribution_p12(source, password, File.join(signing_output_dir, "legacy-distribution.p12"))
+  import_certificate(
+    certificate_path: legacy,
+    certificate_password: password,
+    keychain_name: KEYCHAIN_NAME,
+    keychain_path: keychain_path,
+    keychain_password: KEYCHAIN_PASSWORD,
+    log_output: false
+  )
+end
+
+def write_distribution_p12(value)
+  normalized = value.to_s.gsub(/[[:space:]]/, "").tr("-_", "+/")
+  remainder = normalized.length % 4
+  normalized += "=" * (4 - remainder) if remainder != 0 && remainder != 1
+  bytes = Base64.strict_decode64(normalized)
+  UI.user_error!("IOS_DIST_CERT_P12_BASE64 did not decode to PKCS#12.") unless !bytes.empty? && bytes.getbyte(0) == 0x30
+  path = File.join(signing_output_dir, "imported-distribution.p12")
+  File.binwrite(path, bytes)
+  File.chmod(0o600, path)
+  path
+rescue ArgumentError
+  UI.user_error!("IOS_DIST_CERT_P12_BASE64 could not be decoded.")
+end
+
+def repack_legacy_distribution_p12(source_path, password, dest_path)
+  password_file = File.join(signing_output_dir, "p12-pass")
+  pem_path = File.join(signing_output_dir, "p12-plain.pem")
+  File.binwrite(password_file, password)
+  File.chmod(0o600, password_file)
+  binary = openssl_binary
+  pem, err, status = Open3.capture3(binary, "pkcs12", "-in", source_path, "-passin", "file:#{password_file}", "-nodes")
+  if !status.success? || pem.to_s.empty?
+    mac_failed = err.to_s.match?(/mac verify failure|Mac verify error|invalid password/i)
+    UI.user_error!("The distribution p12 password does not match the p12.") if mac_failed
+    UI.user_error!("Could not read the distribution p12.")
+  end
+  File.binwrite(pem_path, pem)
+  File.chmod(0o600, pem_path)
+
+  exported = false
+  [["-legacy"], ["-certpbe", "PBE-SHA1-3DES", "-keypbe", "PBE-SHA1-3DES", "-macalg", "sha1"]].each do |extra|
+    _out, export_err, export_status = Open3.capture3(
+      binary, "pkcs12", "-export", *extra,
+      "-in", pem_path, "-passout", "file:#{password_file}", "-out", dest_path
+    )
+    if export_status.success? && File.file?(dest_path) && !File.empty?(dest_path)
+      exported = true
+      break
+    end
+    next if extra == ["-legacy"] && export_err.to_s.match?(/unknown option|legacy/i)
+
+    UI.user_error!("Could not write a legacy distribution p12.")
+  end
+  UI.user_error!("Could not write a legacy distribution p12.") unless exported
+  dest_path
+ensure
+  File.delete(password_file) if password_file && File.file?(password_file)
+  if pem_path && File.file?(pem_path)
+    File.binwrite(pem_path, "\0" * File.size(pem_path))
+    File.delete(pem_path)
+  end
+end
+
+def openssl_binary
+  candidates = ["/opt/homebrew/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl", "/usr/local/bin/openssl", "openssl"]
+  found = candidates.find do |path|
+    _out, _err, status = Open3.capture3(path, "version")
+    status.success?
+  rescue Errno::ENOENT
+    false
+  end
+  UI.user_error!("openssl is not available, so the distribution p12 cannot be imported.") if found.nil?
+  found
+end
+
+def installed_distribution_certificate_id(keychain_path)
+  require "fastlane_core/cert_checker"
+  Spaceship::ConnectAPI::Certificate.all(filter: { certificateType: "DISTRIBUTION" }).each do |certificate|
+    next if certificate.certificate_content.to_s.empty?
+
+    path = File.join(signing_output_dir, "#{certificate.id}.cer")
+    File.binwrite(path, Base64.decode64(certificate.certificate_content))
+    return certificate.id.to_s if FastlaneCore::CertChecker.installed?(path, in_keychain: keychain_path)
+  end
+  nil
+end
+
+def mark_target_manual_signing
+  require "xcodeproj"
+  project = Xcodeproj::Project.open(PROJECT_PATH)
+  target_attributes = project.root_object.attributes["TargetAttributes"] ||= {}
+  attributes = target_attributes[TARGET_BLUEPRINT] ||= {}
+  attributes["ProvisioningStyle"] = "Manual"
+  attributes["DevelopmentTeam"] = TEAM_ID
+  project.save
+end
+
+def write_signing_xcconfig(profile_name, build_number)
+  path = File.join(IOS_DIR, "App/output/appstore-signing.xcconfig")
+  FileUtils.mkdir_p(File.dirname(path))
+  File.write(path, <<~CONFIG)
+    CODE_SIGN_STYLE = Manual
+    CODE_SIGN_IDENTITY = Apple Distribution
+    DEVELOPMENT_TEAM = #{TEAM_ID}
+    PROVISIONING_PROFILE_SPECIFIER = #{profile_name}
+    PRODUCT_BUNDLE_IDENTIFIER = #{APP_IDENTIFIER}
+    CURRENT_PROJECT_VERSION = #{build_number}
+  CONFIG
+end
+
+def attach_signing_xcconfig_to_app_target
+  require "xcodeproj"
+  project = Xcodeproj::Project.open(PROJECT_PATH)
+  relative = "output/appstore-signing.xcconfig"
+  file_ref = project.files.find { |file| file.path == relative }
+  if file_ref.nil?
+    file_ref = project.main_group.new_reference(relative)
+    file_ref.source_tree = "SOURCE_ROOT"
+    file_ref.last_known_file_type = "text.xcconfig"
+    file_ref.name = "appstore-signing.xcconfig"
+  end
+  target = project.targets.find { |item| item.name == "App" }
+  UI.user_error!("The App target is missing from #{PROJECT_PATH}") if target.nil?
+  release = target.build_configurations.find { |config| config.name == "Release" }
+  UI.user_error!("The App target has no Release configuration.") if release.nil?
+  release.base_configuration_reference = file_ref
+  project.save
+end
+
+def marketing_version
+  require "xcodeproj"
+  project = Xcodeproj::Project.open(PROJECT_PATH)
+  target = project.targets.find { |item| item.name == "App" }
+  settings = target.build_configurations.find { |config| config.name == "Release" }.build_settings
+  version = settings["MARKETING_VERSION"].to_s
+  UI.user_error!("MARKETING_VERSION is missing.") if version.empty?
+  version
+end
+
+def next_build_number(api_key, version)
+  run_number = ENV.fetch("GITHUB_RUN_NUMBER", "1").to_i
+  latest = latest_testflight_build_number(
+    api_key: api_key,
+    app_identifier: APP_IDENTIFIER,
+    initial_build_number: 0,
+    platform: "ios"
+  ).to_i
+  number = [run_number, latest + 1, 1].max
+  UI.message("TestFlight latest build #{latest}. Run number #{run_number}. This upload uses #{number} for #{version}.")
+  number
+end
+
+def assign_build_number(number)
+  require "xcodeproj"
+  project = Xcodeproj::Project.open(PROJECT_PATH)
+  project.targets.each do |target|
+    next unless target.name == "App"
+
+    target.build_configurations.each do |config|
+      config.build_settings["CURRENT_PROJECT_VERSION"] = number.to_s
+    end
+  end
+  project.save
+end

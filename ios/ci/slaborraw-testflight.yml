@@ -1,0 +1,119 @@
+name: SlabOrRaw TestFlight
+
+# Copy this file to ripz-gg/.github/workflows/slaborraw-testflight.yml.
+# It must run in ripz-gg so it can use that repo's Actions secrets:
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8
+#   IOS_DIST_CERT_P12_BASE64, IOS_DIST_CERT_P12_PASSWORD
+# The workflow checks out the public cmack95953/slaborraw repo and builds there.
+# Capacitor 8 needs Xcode 26, which is on macos-26.
+# Do not print secrets. Do not add workflow_dispatch inputs.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: slaborraw-testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: Build and upload SlabOrRaw
+    runs-on: macos-26
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: slaborraw
+    env:
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_HIDE_CHANGELOG: "1"
+      FASTLANE_DISABLE_ANIMATION: "1"
+      FASTLANE_OPT_OUT_USAGE: "1"
+    steps:
+      - name: Check out SlabOrRaw
+        uses: actions/checkout@v4
+        with:
+          repository: cmack95953/slaborraw
+          ref: main
+          path: slaborraw
+
+      - name: Use Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          major="$(xcodebuild -version | awk 'NR==1 { split($2, parts, "."); print parts[1] }')"
+          if [ "${major}" -lt 26 ]; then
+            echo "Capacitor 8 needs Xcode 26 or newer."
+            exit 1
+          fi
+
+      - name: Install the App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: python3 ios/ci/install-asc-key.py
+
+      - name: Register the bundle id if it is missing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'PyJWT>=2.8' cryptography
+          python3 ios/ci/ensure-bundle-id.py
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: slaborraw/ios
+
+      - name: Confirm the App Store Connect app record
+        working-directory: slaborraw/ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bundle exec fastlane ios ensure_app
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: slaborraw/package-lock.json
+
+      - name: Build the web app and sync iOS
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build:mobile
+          npx cap sync ios
+
+      - name: Confirm the synced iOS app
+        run: |
+          set -euo pipefail
+          test -s ios/App/App/public/index.html
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          cfg = json.loads(Path("ios/App/App/capacitor.config.json").read_text())
+          assert cfg["appId"] == "com.colinmccracken.slaborraw", cfg.get("appId")
+          assert cfg["appName"] == "SlabOrRaw", cfg.get("appName")
+          server = cfg.get("server") or {}
+          assert "url" not in server, "store build must not load a remote server"
+          print("synced iOS bundle", cfg["appId"])
+          PY
+
+      - name: Build and upload to TestFlight
+        working-directory: slaborraw/ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_P12_PASSWORD: ${{ secrets.IOS_DIST_CERT_P12_PASSWORD }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: bundle exec fastlane ios beta

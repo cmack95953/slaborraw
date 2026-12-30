@@ -9,7 +9,7 @@ compatibility_flags = ["nodejs_compat"]
 MODEL = "grok-4.20-0309-non-reasoning"
 IDENTIFY_MODEL = "grok-4.20-0309-non-reasoning"
 RESEARCH_MODEL = "grok-4.20-0309-non-reasoning"
-ALLOWED_ORIGINS = "https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
+ALLOWED_ORIGINS = "https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,capacitor://localhost,https://localhost"
 
 [observability]
 enabled = true

@@ -19,6 +19,21 @@ worker/node_modules
 worker/.wrangler
 worker/.dev.vars
 
+# Capacitor copies the web build into the iOS app during cap sync.
+ios/App/App/public
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/App/build
+ios/App/output
+ios/DerivedData
+ios/App/CapApp-SPM/.build
+*.ipa
+*.dSYM.zip
+ios/fastlane/report.xml
+ios/fastlane/Preview.html
+ios/fastlane/test_output
+resources/*.png
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -29,3 +44,6 @@ worker/.dev.vars
 *.njsproj
 *.sln
 *.sw?
+ios/vendor
+ios/.bundle
+ios/ci/__pycache__

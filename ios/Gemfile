@@ -1,0 +1,4 @@
+source "https://rubygems.org"
+
+# Same Fastlane line as the Ripz TestFlight lane. Capacitor 8 archives on Xcode 26.
+gem "fastlane", "~> 2.228"

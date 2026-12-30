@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  base: '/slaborraw/',
+  // GitHub Pages serves /slaborraw/. The Capacitor iOS bundle is loaded from the app package.
+  base: process.env.CAPACITOR_BUILD === '1' ? './' : '/slaborraw/',
   plugins: [react(), tailwindcss()],
   worker: { format: 'es' },
   test: {

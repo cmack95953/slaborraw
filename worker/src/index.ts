@@ -229,7 +229,7 @@ function allowRequest(ip: string): boolean {
 }
 
 function corsHeaders(origin: string | null, env: Env): HeadersInit {
-  const allowed = (env.ALLOWED_ORIGINS || 'https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173')
+  const allowed = (env.ALLOWED_ORIGINS || 'https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,capacitor://localhost,https://localhost')
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean)

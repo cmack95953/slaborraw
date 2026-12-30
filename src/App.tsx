@@ -7,6 +7,7 @@ import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
 import { analyzeCard, isDemoQuery, verifyPasscode } from './lib/api'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
+import { captureNativePhoto, isNativeApp } from './lib/native'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
 import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory, refreshRemotePrice } from './lib/sync'
 import { ensureSyncKey, saveSyncKey } from './lib/syncKey'
@@ -171,7 +172,21 @@ export default function App() {
     setQueue((current) => current.map((card) => (card.id === id ? { ...card, ...update } : card)))
   }
 
-  async function handleFiles(files: FileList | null, asBack = false) {
+  async function snapPhoto(asBack = false) {
+    if (isNativeApp()) {
+      try {
+        const photo = await captureNativePhoto()
+        if (photo) await handleFiles([photo], asBack)
+      } catch {
+        flash('Camera cancelled')
+      }
+      return
+    }
+    if (asBack) backRef.current?.click()
+    else fileRef.current?.click()
+  }
+
+  async function handleFiles(files: FileList | Blob[] | null, asBack = false) {
     if (!files?.length) return
     for (const file of [...files]) {
       const blob = await compressImage(file)
@@ -464,7 +479,7 @@ export default function App() {
         <section className="rounded-[28px] border border-white/8 bg-[#1e293b] p-4">
           <button
             type="button"
-            onClick={() => fileRef.current?.click()}
+            onClick={() => void snapPhoto()}
             className="flex h-28 w-full flex-col items-center justify-center rounded-[24px] bg-emerald-400 text-slate-950"
           >
             <Camera size={28} />
@@ -523,11 +538,11 @@ export default function App() {
         </div>
         {tab === 'snap' ? (
           <div className="mx-auto mt-2 flex max-w-lg items-center gap-2">
-            <button type="button" onClick={() => fileRef.current?.click()} className="h-12 flex-1 rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950">
+            <button type="button" onClick={() => void snapPhoto()} className="h-12 flex-1 rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950">
               Snap
             </button>
             {addBackId ? (
-              <button type="button" onClick={() => backRef.current?.click()} className="h-12 rounded-2xl border border-white/10 px-4 text-sm font-semibold text-white">
+              <button type="button" onClick={() => void snapPhoto(true)} className="h-12 rounded-2xl border border-white/10 px-4 text-sm font-semibold text-white">
                 Add back
               </button>
             ) : null}

@@ -97,7 +97,23 @@ cd worker
 npx wrangler deploy
 ```
 
-CORS is limited to `https://cmack95953.github.io` and localhost. Uploads are size-limited; the browser compresses photos to about 1600px JPEG first.
+CORS is limited to `https://cmack95953.github.io`, localhost, and the Capacitor origins `capacitor://localhost` and `https://localhost`. Uploads are size-limited; the browser compresses photos to about 1600px JPEG first.
+
+## iPhone TestFlight
+
+The iOS app is Capacitor 8. It bundles the web build and talks to the same Worker. Bundle id: `com.colinmccracken.slaborraw`. App name: SlabOrRaw.
+
+Builds run in GitHub Actions on a macOS runner. Copy `ios/ci/slaborraw-testflight.yml` to `ripz-gg/.github/workflows/slaborraw-testflight.yml`. That workflow checks out this repo and uses the App Store Connect and distribution-certificate secrets already stored on ripz-gg. Redeploy the Worker after the CORS change in `worker/wrangler.toml`.
+
+Colin still has to do these App Store Connect steps by hand:
+
+1. Open [App Store Connect](https://appstoreconnect.apple.com) and sign in.
+2. If the bundle id is not registered yet: open [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list), click **+**, choose **App IDs**, continue, choose **App**, and register explicit id `com.colinmccracken.slaborraw` named `SlabOrRaw`.
+3. In App Store Connect, open **Apps**, click **+**, then **New App**.
+4. Choose **iOS**, name `SlabOrRaw`, primary language English (U.S.), bundle id `com.colinmccracken.slaborraw`, SKU `com.colinmccracken.slaborraw`, and Full Access. Create the app.
+5. After the first TestFlight upload finishes processing, open the SlabOrRaw app, then **TestFlight**.
+6. Under **Internal Testing**, create a group if needed, click **+** beside Testers, and add Colin's App Store Connect user.
+7. On the iPhone, install **TestFlight**, open the invite, and install SlabOrRaw.
 
 ## GitHub Pages
 
