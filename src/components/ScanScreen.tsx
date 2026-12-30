@@ -174,7 +174,7 @@ export function ScanScreen({
           </p>
         ) : null}
         {error ? (
-          <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 rounded-2xl bg-black/80 p-3 text-center text-sm" onClick={(event) => event.stopPropagation()}>
+          <div className="absolute inset-x-6 top-16 rounded-2xl bg-black/80 p-3 text-center text-sm" onClick={(event) => event.stopPropagation()}>
             <p>{error}</p>
             <button type="button" onClick={onFallback} className="mt-2 h-10 w-full rounded-xl bg-teal-300 text-sm font-semibold text-slate-950">
               Use photo picker
