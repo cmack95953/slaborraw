@@ -31,67 +31,27 @@ interface StoredCard {
   example?: boolean
 }
 
-const DAILY_CAP = 300
-const CHUNK = 12
+export const DAILY_REFRESH_CAP = 300
 
-export async function refreshCollectionPrices(env: RefreshEnv): Promise<void> {
-  if (!env.SLABORRAW_KV || !env.XAI_API_KEY) return
+export type RefreshResult =
+  | { ok: true; card: StoredCard; remaining: number }
+  | { ok: false; status: number; error: string; remaining: number }
+
+export async function refreshStoredCard(env: RefreshEnv, keyHash: string, recordKey: string): Promise<RefreshResult> {
+  if (!env.SLABORRAW_KV) return { ok: false, status: 503, error: 'History storage is not configured', remaining: 0 }
   const day = new Date().toISOString().slice(0, 10)
-  const stateKey = `cron:refresh:${day}`
-  const state = ((await env.SLABORRAW_KV.get(stateKey, 'json')) as { processed: number; cursor?: string } | null) ?? {
-    processed: 0,
-  }
-  if (state.processed >= DAILY_CAP) {
-    console.log(JSON.stringify({ message: 'refresh_cap_hit', day, cap: DAILY_CAP }))
-    return
+  const remainingBefore = await remainingRefreshes(env.SLABORRAW_KV, keyHash, day)
+  if (remainingBefore <= 0) {
+    return { ok: false, status: 429, error: 'Daily refresh cap reached', remaining: 0 }
   }
 
-  const listed = await env.SLABORRAW_KV.list<{ updatedAt: number; deleted: boolean }>({
-    prefix: 'h:',
-    limit: 100,
-    cursor: state.cursor,
-  })
-
-  const due: string[] = []
-  for (const key of listed.keys) {
-    if (key.metadata?.deleted) continue
-    due.push(key.name)
-    if (due.length >= CHUNK || state.processed + due.length >= DAILY_CAP) break
-  }
-
-  let processed = state.processed
-  for (let i = 0; i < due.length; i += 3) {
-    const batch = due.slice(i, i + 3)
-    await Promise.all(batch.map((name) => refreshOne(env, name, day)))
-    processed += batch.length
-  }
-
-  if (processed >= DAILY_CAP) {
-    console.log(JSON.stringify({ message: 'refresh_cap_hit', day, cap: DAILY_CAP, processed }))
-  }
-
-  await env.SLABORRAW_KV.put(
-    stateKey,
-    JSON.stringify({
-      processed,
-      cursor: listed.list_complete ? undefined : listed.cursor,
-    }),
-  )
-}
-
-export async function refreshStoredCard(env: RefreshEnv, recordKey: string, day = new Date().toISOString().slice(0, 10)): Promise<void> {
-  await refreshOne(env, recordKey, day)
-}
-
-async function refreshOne(env: RefreshEnv, recordKey: string, day: string): Promise<void> {
-  if (!env.SLABORRAW_KV) return
   const raw = await env.SLABORRAW_KV.get(recordKey)
-  if (!raw) return
+  if (!raw) return { ok: false, status: 404, error: 'Card is not in cloud backup yet', remaining: remainingBefore }
   const payload = JSON.parse(raw) as { card?: StoredCard }
   const card = payload.card
-  if (!card?.analysis?.identification || card.example) return
-  const already = card.pricePoints?.some((point) => point.day === day)
-  if (already && !card.needsPriceRefresh) return
+  if (!card?.analysis?.identification || card.example) {
+    return { ok: false, status: 400, error: 'Card cannot be refreshed', remaining: remainingBefore }
+  }
 
   const id = card.analysis.identification
   const gradeLabel = card.holdingLabel || heldGradeLabel(id)
@@ -106,10 +66,13 @@ async function refreshOne(env: RefreshEnv, recordKey: string, day: string): Prom
     query,
     gradeLabel || 'Raw',
   )
-  if (result.comp.average == null) return
+  if (result.comp.average == null) {
+    return { ok: false, status: 502, error: 'Held-grade price unavailable', remaining: remainingBefore }
+  }
 
-  const points = [...(card.pricePoints ?? []).filter((point) => point.day !== day), { day, value: result.comp.average }].slice(-30)
-  const next = {
+  const remaining = await consumeRefresh(env.SLABORRAW_KV, keyHash, day)
+  const points = [...(card.pricePoints ?? []), { day, value: result.comp.average }].slice(-30)
+  const next: StoredCard = {
     ...card,
     heldPrice: result.comp.average,
     priceUpdatedAt: Date.now(),
@@ -119,4 +82,22 @@ async function refreshOne(env: RefreshEnv, recordKey: string, day: string): Prom
   await env.SLABORRAW_KV.put(recordKey, JSON.stringify({ card: next }), {
     metadata: { updatedAt: Date.now(), deleted: false },
   })
+  return { ok: true, card: next, remaining }
+}
+
+async function remainingRefreshes(kv: KVNamespace, keyHash: string, day: string): Promise<number> {
+  const used = Number((await kv.get(capKey(keyHash, day))) || '0')
+  return Math.max(0, DAILY_REFRESH_CAP - (Number.isFinite(used) ? used : 0))
+}
+
+async function consumeRefresh(kv: KVNamespace, keyHash: string, day: string): Promise<number> {
+  const key = capKey(keyHash, day)
+  const used = Number((await kv.get(key)) || '0')
+  const next = (Number.isFinite(used) ? used : 0) + 1
+  await kv.put(key, String(next), { expirationTtl: 60 * 60 * 48 })
+  return Math.max(0, DAILY_REFRESH_CAP - next)
+}
+
+function capKey(keyHash: string, day: string): string {
+  return `refreshcap:${keyHash}:${day}`
 }

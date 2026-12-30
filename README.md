@@ -84,6 +84,8 @@ MODEL = "grok-4.20-0309-non-reasoning"
 
 The Worker first identifies the card with a vision call and no web search, then runs checklist verification, raw comps, and PSA 9/10 comps in parallel. It streams stages as NDJSON. Do not add a `[limits] cpu_ms` block on the Cloudflare free plan.
 
+Prices refresh only when you tap **Refresh prices** in Collection or **Refresh price** on a card. There is no cron. Each refresh looks up the held grade only, runs at concurrency 3, and stops at 300 refreshes per day. Refreshing more than 25 cards asks for confirmation and shows an estimate of about $0.015 per card.
+
 After pulling Worker changes, redeploy the Worker.
 
 ## History sync

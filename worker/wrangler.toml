@@ -26,9 +26,7 @@ head_sampling_rate = 0.05
 #   npx wrangler secret put XAI_API_KEY
 #   npx wrangler secret put APP_PASSCODE
 # Free plan: do not set [limits] cpu_ms.
-
-[triggers]
-crons = ["0 * * * *"]
+# Price refresh is manual only. Do not add cron triggers.
 
 [[kv_namespaces]]
 binding = "SLABORRAW_KV"

@@ -211,6 +211,12 @@ export function demoQueue(): QueueCard[] {
       analysis,
       previewName: analysis.identification.playerOrPokemon,
       createdAt: Date.now() - index * 1000,
+      priceUpdatedAt: Date.now() - (index + 1) * 12 * 60_000,
+      pricePoints: [
+        { day: '2026-12-29', value: (analysis.comps.raw.average ?? 20) * 0.92 },
+        { day: '2026-12-30', value: analysis.comps.raw.average ?? 20 },
+      ],
+      heldPrice: analysis.comps.raw.average,
     }),
   )
 

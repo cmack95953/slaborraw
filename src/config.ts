@@ -22,3 +22,6 @@ export const QUEUE_STORAGE_KEY = 'slaborraw.queue'
 export const MAX_IMAGE_EDGE = 1600
 export const JPEG_QUALITY = 0.82
 export const ANALYZE_CONCURRENCY = 3
+export const REFRESH_CONCURRENCY = 3
+export const REFRESH_COST_PER_CARD = 0.015
+export const REFRESH_CONFIRM_AFTER = 25

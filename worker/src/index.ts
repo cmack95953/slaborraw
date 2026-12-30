@@ -2,7 +2,7 @@ import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './s
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
 import { runPipeline, type PipelineEvent } from './pipeline'
 import { handleHistory } from './history'
-import { refreshCollectionPrices, refreshStoredCard } from './refresh'
+import { refreshStoredCard } from './refresh'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -22,10 +22,6 @@ interface Env {
 const hits = new Map<string, number[]>()
 
 export default {
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(refreshCollectionPrices(env))
-  },
-
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const origin = request.headers.get('Origin')
     const cors = corsHeaders(origin, env)
@@ -45,8 +41,9 @@ export default {
         if (syncKey.length < 32 || !body?.id || !env.SLABORRAW_KV) return json({ error: 'Invalid refresh' }, 400, cors)
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(syncKey))
         const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-        await refreshStoredCard(env, `h:${hash}:${body.id}`)
-        return json({ ok: true }, 200, cors)
+        const result = await refreshStoredCard(env, hash, `h:${hash}:${body.id}`)
+        if (!result.ok) return json({ error: result.error, remaining: result.remaining }, result.status, cors)
+        return json({ ok: true, card: result.card, remaining: result.remaining }, 200, cors)
       }
       const historyResponse = await handleHistory(request, env, url, cors)
       if (historyResponse) return historyResponse

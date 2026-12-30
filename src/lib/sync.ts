@@ -1,4 +1,5 @@
 import { API_URL, PASSCODE_HEADER } from '../config'
+import type { QueueCard } from '../types'
 import type { HistoryRecord } from './historyDb'
 
 const SYNC_HEADER = 'X-Sync-Key'
@@ -50,6 +51,31 @@ export async function pullThumb(passcode: string, syncKey: string, id: string): 
   if (!response.ok) return null
   const data = (await response.json()) as { thumb?: string }
   return data.thumb ?? null
+}
+
+export async function refreshRemotePrice(
+  passcode: string,
+  syncKey: string,
+  id: string,
+  signal?: AbortSignal,
+): Promise<{ card?: QueueCard; remaining?: number }> {
+  const response = await fetch(`${API_URL}/history/refresh`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      [PASSCODE_HEADER]: passcode,
+      [SYNC_HEADER]: syncKey,
+    },
+    body: JSON.stringify({ id }),
+    signal,
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    error?: string
+    card?: QueueCard
+    remaining?: number
+  }
+  if (!response.ok) throw new Error(data.error || 'Price refresh failed')
+  return data
 }
 
 export async function deleteRemoteHistory(passcode: string, syncKey: string, id: string): Promise<void> {

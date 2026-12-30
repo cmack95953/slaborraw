@@ -4,6 +4,7 @@ import { computeRoi, formatMoney } from '../lib/roi'
 import { verifyLinks, type SaleGrade } from '../lib/searchLinks'
 import { computeVerdict } from '../lib/verdict'
 import { heldGradeLabel, priceForHolding } from '../lib/collection'
+import { updatedLabel } from '../lib/relativeTime'
 import type { HoldingKind, QueueCard, RoiSettings } from '../types'
 import { PriceTile } from './PriceTile'
 import { Sheet } from './Sheet'
@@ -16,6 +17,8 @@ export function DetailSheet({
   onNote,
   onPrice,
   onHolding,
+  onRefreshPrice,
+  refreshingPrice,
   onRemove,
 }: {
   card: QueueCard | null
@@ -24,6 +27,8 @@ export function DetailSheet({
   onNote: (value: string) => void
   onPrice?: (grade: SaleGrade) => void
   onHolding?: (kind: HoldingKind, label: string) => void
+  onRefreshPrice?: () => void
+  refreshingPrice?: boolean
   onRemove?: () => void
 }) {
   const analysis = card?.analysis ?? null
@@ -66,9 +71,17 @@ export function DetailSheet({
             Collection value {formatMoney(priceForHolding(card))} · {heldGradeLabel(card)}
             {card.quantity > 1 ? ` · qty ${card.quantity}` : ''}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Last updated {card.priceUpdatedAt ? new Date(card.priceUpdatedAt).toLocaleString() : 'not yet'}
-          </p>
+          <p className="mt-1 text-xs text-slate-500">{updatedLabel(card.priceUpdatedAt)}</p>
+          {onRefreshPrice ? (
+            <button
+              type="button"
+              onClick={onRefreshPrice}
+              disabled={refreshingPrice}
+              className="mt-3 h-11 w-full rounded-xl bg-emerald-400 text-sm font-semibold text-slate-950 disabled:opacity-50"
+            >
+              {refreshingPrice ? 'Refreshing price…' : 'Refresh price'}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {analysis?.identification.slabbed ? (

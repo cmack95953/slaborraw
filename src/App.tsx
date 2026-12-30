@@ -4,11 +4,11 @@ import { CardTile } from './components/CardTile'
 import { CollectionPanel } from './components/CollectionPanel'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
-import { ANALYZE_CONCURRENCY, API_URL } from './config'
+import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
 import { analyzeCard, isDemoQuery, verifyPasscode } from './lib/api'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
-import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory } from './lib/sync'
+import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory, refreshRemotePrice } from './lib/sync'
 import { ensureSyncKey, saveSyncKey } from './lib/syncKey'
 import type { SaleGrade } from './lib/searchLinks'
 import { loadCards, loadImage, saveCards, saveImage, type StoredCard } from './lib/db'
@@ -43,9 +43,15 @@ export default function App() {
   const [frontBack, setFrontBack] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [addBackId, setAddBackId] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshDone, setRefreshDone] = useState(0)
+  const [refreshTotal, setRefreshTotal] = useState(0)
+  const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const backRef = useRef<HTMLInputElement>(null)
   const queueRef = useRef<QueueCard[]>([])
+  const historyRef = useRef<QueueCard[]>([])
+  const refreshAbort = useRef<AbortController | null>(null)
   const running = useRef(0)
   const objectUrls = useRef<string[]>([])
 
@@ -81,6 +87,10 @@ export default function App() {
     if (!ready || demoMode) return
     void persist(queue)
   }, [queue, ready, demoMode])
+
+  useEffect(() => {
+    historyRef.current = history
+  }, [history])
 
   useEffect(() => {
     if (!ready || !unlocked || demoMode || !passcode) return
@@ -263,28 +273,106 @@ export default function App() {
       : prepared
     const record: HistoryRecord = { id: next.id, updatedAt: Date.now(), deleted: false, card: next }
     setHistory((current) => [next, ...current.filter((item) => item.id !== next.id)])
+    historyRef.current = [next, ...historyRef.current.filter((item) => item.id !== next.id)]
     await putHistory(record).catch(() => undefined)
     void uploadHistory(record)
-    if (next.holdingKind !== 'raw' && passcode) void refreshHeldPrice(next.id)
+    if (next.holdingKind !== 'raw' && passcode) void refreshHeldPrice(next.id).catch(() => undefined)
   }
 
-  async function refreshHeldPrice(id: string) {
-    if (!passcode) return
-    try {
-      await fetch(`${API_URL}/history/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-App-Passcode': passcode, 'X-Sync-Key': syncKey },
-        body: JSON.stringify({ id }),
-      })
+  async function applyRefreshedCard(id: string, remoteCard?: QueueCard) {
+    const local = historyRef.current.find((item) => item.id === id)
+    if (!local) return
+    let nextCard = remoteCard
+    if (!nextCard && passcode) {
       const remote = await pullHistory(passcode, syncKey)
-      const match = remote.find((record) => record.id === id)
-      if (match) {
-        const card = withCollectionDefaults(match.card)
-        setHistory((current) => current.map((item) => (item.id === id ? { ...item, ...card, images: item.images } : item)))
-      }
-    } catch {
-      // Price refresh is best-effort; the daily cron will retry.
+      nextCard = remote.find((record) => record.id === id)?.card
     }
+    if (!nextCard) return
+    const card = withCollectionDefaults({ ...nextCard, images: local.images })
+    setHistory((current) => current.map((item) => (item.id === id ? card : item)))
+    historyRef.current = historyRef.current.map((item) => (item.id === id ? card : item))
+    await putHistory({ id, updatedAt: Date.now(), deleted: false, card }).catch(() => undefined)
+  }
+
+  async function refreshHeldPrice(id: string, signal?: AbortSignal) {
+    if (!passcode) return
+    const local = historyRef.current.find((item) => item.id === id)
+    try {
+      const result = await refreshRemotePrice(passcode, syncKey, id, signal)
+      await applyRefreshedCard(id, result.card)
+    } catch (error) {
+      if (signal?.aborted) return
+      const message = error instanceof Error ? error.message : 'Price refresh failed'
+      if (message.includes('not in cloud backup') && local) {
+        await uploadHistory({ id: local.id, updatedAt: Date.now(), deleted: false, card: local })
+        const retry = await refreshRemotePrice(passcode, syncKey, id, signal)
+        await applyRefreshedCard(id, retry.card)
+        return
+      }
+      throw error
+    }
+  }
+
+  async function refreshOneCard(id: string) {
+    if (!passcode || demoMode) {
+      flash('Demo cards keep sample prices')
+      return
+    }
+    setRefreshingId(id)
+    try {
+      await refreshHeldPrice(id)
+      flash('Price updated')
+    } catch (error) {
+      flash(error instanceof Error ? error.message : 'Price refresh failed')
+    } finally {
+      setRefreshingId(null)
+    }
+  }
+
+  async function refreshCollectionPrices() {
+    if (refreshing) return
+    const targets = historyRef.current.filter((card) => !card.example && card.analysis)
+    if (!targets.length) {
+      flash(demoMode ? 'Demo cards keep sample prices' : 'No cards to refresh')
+      return
+    }
+    if (!passcode || demoMode) {
+      flash('Unlock with the passcode to refresh live prices')
+      return
+    }
+    const controller = new AbortController()
+    refreshAbort.current = controller
+    setRefreshing(true)
+    setRefreshDone(0)
+    setRefreshTotal(targets.length)
+    let completed = 0
+    let failed = 0
+    const queue = [...targets]
+    async function worker() {
+      while (queue.length && !controller.signal.aborted) {
+        const card = queue.shift()
+        if (!card) return
+        try {
+          await refreshHeldPrice(card.id, controller.signal)
+        } catch {
+          if (!controller.signal.aborted) failed += 1
+        }
+        if (controller.signal.aborted) return
+        completed += 1
+        setRefreshDone(completed)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(REFRESH_CONCURRENCY, targets.length) }, () => worker()))
+    const cancelled = controller.signal.aborted
+    refreshAbort.current = null
+    setRefreshing(false)
+    if (cancelled) flash(`Refresh stopped at ${completed} / ${targets.length}`)
+    else if (failed) flash(`Updated ${completed - failed} of ${targets.length} cards`)
+    else flash('Collection prices updated')
+  }
+
+  function cancelRefresh() {
+    refreshAbort.current?.abort()
   }
 
   async function uploadHistory(record: HistoryRecord) {
@@ -358,7 +446,12 @@ export default function App() {
         {tab === 'collection' ? (
           <CollectionPanel
             cards={history}
+            refreshing={refreshing}
+            refreshDone={refreshDone}
+            refreshTotal={refreshTotal}
             onOpen={setSelectedId}
+            onRefresh={() => void refreshCollectionPrices()}
+            onCancelRefresh={cancelRefresh}
             onExport={() => {
               void navigator.clipboard.writeText(psaExportLines(history).join('\n'))
               downloadText('slaborraw-collection.csv', queueToCsv(history, settings), 'text/csv')
@@ -455,9 +548,12 @@ export default function App() {
             if (!selected) return
             const next = { ...selected, holdingKind: kind, holdingLabel: label, needsPriceRefresh: true, heldPrice: null, priceUpdatedAt: Date.now() }
             setHistory((current) => current.map((card) => (card.id === selected.id ? next : card)))
+            historyRef.current = historyRef.current.map((card) => (card.id === selected.id ? next : card))
             void putHistory({ id: next.id, updatedAt: Date.now(), deleted: false, card: next })
-            void refreshHeldPrice(next.id)
+            void refreshOneCard(next.id)
           }}
+          onRefreshPrice={() => selected && void refreshOneCard(selected.id)}
+          refreshingPrice={Boolean(selected && refreshingId === selected.id)}
           onRemove={() => selected && void removeHistory(selected.id)}
         />
         <PriceSheet

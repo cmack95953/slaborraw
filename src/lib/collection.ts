@@ -56,3 +56,14 @@ export function withCollectionDefaults(card: QueueCard): QueueCard {
 export function holdingFromChoice(kind: HoldingKind, label: string): { holdingKind: HoldingKind; holdingLabel: string } {
   return { holdingKind: kind, holdingLabel: kind === 'other' ? label.trim() : '' }
 }
+
+export function changeSinceLastRefresh(card: QueueCard): number {
+  const points = card.pricePoints
+  if (!points || points.length < 2) return 0
+  return points[points.length - 1].value - points[points.length - 2].value
+}
+
+export function latestPriceUpdate(cards: QueueCard[]): number | null {
+  const stamps = cards.map((card) => card.priceUpdatedAt).filter((value): value is number => Boolean(value))
+  return stamps.length ? Math.max(...stamps) : null
+}
