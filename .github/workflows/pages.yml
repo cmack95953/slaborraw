@@ -32,6 +32,12 @@ jobs:
       - uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Pages enablement note
+        if: failure()
+        run: |
+          echo "GitHub Pages must be enabled once in the repo settings:"
+          echo "Settings → Pages → Build and deployment → Source: GitHub Actions"
+          echo "The Actions GITHUB_TOKEN cannot create a Pages site on a new repository."
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist

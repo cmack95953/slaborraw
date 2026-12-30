@@ -107,3 +107,11 @@ CORS is limited to `https://cmack95953.github.io` and localhost. Uploads are siz
 ## GitHub Pages
 
 Every push to `main` runs `.github/workflows/pages.yml`, which builds the static app and deploys it with `actions/configure-pages` (`enablement: true`) and `actions/deploy-pages`.
+
+GitHub does not allow the Actions `GITHUB_TOKEN` to create a Pages site on a brand-new repository. If the first deploy fails with `Create Pages site failed. Resource not accessible by integration`, enable Pages once:
+
+1. Open **Settings → Pages**
+2. Set **Source** to **GitHub Actions**
+3. Re-run the **Deploy GitHub Pages** workflow
+
+After that one-time switch, later pushes to `main` deploy automatically.
