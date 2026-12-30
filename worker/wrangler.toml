@@ -9,9 +9,6 @@ compatibility_flags = ["nodejs_compat"]
 MODEL = "grok-4.7"
 ALLOWED_ORIGINS = "https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
 
-[limits]
-cpu_ms = 300000
-
 [observability]
 enabled = true
 

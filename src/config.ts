@@ -5,7 +5,7 @@
  * After `npx wrangler deploy` in /worker, the URL looks like:
  *   https://slaborraw-api.<your-subdomain>.workers.dev
  */
-export const DEFAULT_API_URL = 'https://slaborraw-api.YOUR_SUBDOMAIN.workers.dev'
+export const DEFAULT_API_URL = 'https://slaborraw-api.ripz-prototypes.workers.dev'
 
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || DEFAULT_API_URL
 
