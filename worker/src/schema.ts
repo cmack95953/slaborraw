@@ -63,6 +63,96 @@ export const analyzeRequestSchema = z.object({
   cacheKey: z.string().max(128).optional(),
 })
 
+const PRICE_COMP_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['average', 'saleCount', 'sourceTag', 'estimationMethod'],
+  properties: {
+    average: { type: ['number', 'null'] },
+    saleCount: { type: 'integer' },
+    sourceTag: { type: 'string', enum: ['exact', 'estimated'] },
+    estimationMethod: { type: ['string', 'null'] },
+  },
+} as const
+
+export const IDENTIFY_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'year',
+    'manufacturer',
+    'setName',
+    'subsetInsert',
+    'cardNumber',
+    'playerOrPokemon',
+    'officialParallel',
+    'printRun',
+    'sportOrCategory',
+    'language',
+    'rarityArtType',
+    'isRookie',
+    'confidence',
+    'alternatives',
+  ],
+  properties: {
+    year: { type: 'string' },
+    manufacturer: { type: 'string' },
+    setName: { type: 'string' },
+    subsetInsert: { type: ['string', 'null'] },
+    cardNumber: { type: 'string' },
+    playerOrPokemon: { type: 'string' },
+    officialParallel: { type: ['string', 'null'] },
+    printRun: { type: ['string', 'null'] },
+    sportOrCategory: {
+      type: 'string',
+      enum: ['Baseball', 'Football', 'Basketball', 'Hockey', 'Soccer', 'Pokemon', 'Other'],
+    },
+    language: { type: ['string', 'null'] },
+    rarityArtType: { type: ['string', 'null'] },
+    isRookie: { type: 'boolean' },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    alternatives: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
+export const CHECKLIST_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: [...IDENTIFY_JSON_SCHEMA.required, 'checklistUrl', 'notes'],
+  properties: {
+    ...IDENTIFY_JSON_SCHEMA.properties,
+    checklistUrl: { type: ['string', 'null'] },
+    notes: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
+export const RAW_COMPS_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['average', 'saleCount', 'sourceTag', 'estimationMethod', 'sourceUrls', 'notes'],
+  properties: {
+    average: { type: ['number', 'null'] },
+    saleCount: { type: 'integer' },
+    sourceTag: { type: 'string', enum: ['exact', 'estimated'] },
+    estimationMethod: { type: ['string', 'null'] },
+    sourceUrls: { type: 'array', items: { type: 'string' } },
+    notes: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
+export const GRADED_COMPS_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['psa9', 'psa10', 'confidence', 'sourceUrls', 'marketNotes'],
+  properties: {
+    psa9: PRICE_COMP_JSON_SCHEMA,
+    psa10: PRICE_COMP_JSON_SCHEMA,
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    sourceUrls: { type: 'array', items: { type: 'string' } },
+    marketNotes: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
 export const ANALYSIS_JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,

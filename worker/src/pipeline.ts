@@ -1,5 +1,13 @@
 import { z } from 'zod'
-import { cardAnalysisSchema, priceCompSchema, type CardAnalysis } from './schema'
+import {
+  CHECKLIST_JSON_SCHEMA,
+  GRADED_COMPS_JSON_SCHEMA,
+  IDENTIFY_JSON_SCHEMA,
+  RAW_COMPS_JSON_SCHEMA,
+  cardAnalysisSchema,
+  priceCompSchema,
+  type CardAnalysis,
+} from './schema'
 import {
   CHECKLIST_PROMPT,
   GRADED_COMPS_PROMPT,
@@ -7,22 +15,34 @@ import {
   RAW_COMPS_PROMPT,
   cardQuery,
 } from './prompt'
-import { callGrok, extractJson } from './xai'
+import { callGrok, extractJson, type JsonSchemaFormat } from './xai'
 
 const identificationSchema = cardAnalysisSchema.shape.identification
 
+const checklistSchema = identificationSchema.extend({
+  checklistUrl: z.string().nullable(),
+  notes: z.array(z.string()),
+})
+
 const rawResultSchema = priceCompSchema.extend({
-  sourceUrls: z.array(z.string()).default([]),
-  notes: z.array(z.string()).default([]),
+  sourceUrls: z.array(z.string()),
+  notes: z.array(z.string()),
 })
 
 const gradedResultSchema = z.object({
   psa9: priceCompSchema,
   psa10: priceCompSchema,
   confidence: z.enum(['high', 'medium', 'low']),
-  sourceUrls: z.array(z.string()).default([]),
-  marketNotes: z.array(z.string()).default([]),
+  sourceUrls: z.array(z.string()),
+  marketNotes: z.array(z.string()),
 })
+
+const UNAVAILABLE_COMP = {
+  average: null,
+  saleCount: 0,
+  sourceTag: 'estimated' as const,
+  estimationMethod: 'Unavailable',
+}
 
 export type StageName = 'identifying' | 'checklist' | 'raw' | 'graded' | 'calculating'
 
@@ -105,7 +125,14 @@ export async function runPipeline(
         ...raw.citations,
         ...graded.citations,
       ]),
-      marketNotes: uniqueNotes([...checklist.notes, ...raw.notes, ...graded.notes]),
+      marketNotes: uniqueNotes([
+        ...checklist.notes,
+        ...raw.notes,
+        ...graded.notes,
+        checklist.unavailable ? 'Checklist unavailable' : '',
+        raw.unavailable ? 'Raw comps unavailable' : '',
+        graded.unavailable ? 'PSA 9/10 comps unavailable' : '',
+      ]),
     },
   }
 
@@ -126,16 +153,18 @@ async function identifyCard(input: PipelineInput, hint: string) {
     .filter(Boolean)
     .join('\n\n')
 
-  const result = await callGrok({
+  const result = await callStructured({
     apiKey: input.apiKey,
     model: input.identifyModel,
     system: IDENTIFY_PROMPT,
     text,
     images: input.images,
+    imageDetail: 'high',
     search: false,
+    format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
+    schema: identificationSchema,
   })
-  const card = parseJson(result.text, identificationSchema)
-  return { card, ms: result.ms }
+  return { card: result.data, ms: result.ms }
 }
 
 async function verifyChecklist(
@@ -144,79 +173,155 @@ async function verifyChecklist(
   query: string,
 ) {
   try {
-    const result = await callGrok({
+    const result = await callStructured({
       apiKey: input.apiKey,
       model: input.researchModel,
       system: CHECKLIST_PROMPT,
       text: `Card query: ${query}\nCurrent identification JSON:\n${JSON.stringify(card)}`,
       search: true,
+      format: { name: 'checklist', schema: CHECKLIST_JSON_SCHEMA },
+      schema: checklistSchema,
     })
-    const json = extractJson(result.text)
-    const parsed = json ? identificationSchema.safeParse({ ...card, ...JSON.parse(json) }) : null
-    const extra = json ? (JSON.parse(json) as { checklistUrl?: string; notes?: string[] }) : {}
+    const { checklistUrl, notes, ...identification } = result.data
     return {
-      card: parsed?.success ? parsed.data : card,
-      url: extra.checklistUrl ?? null,
-      notes: extra.notes ?? [],
+      card: identification,
+      url: checklistUrl,
+      notes,
       citations: result.citations,
       ms: result.ms,
+      unavailable: false,
     }
   } catch {
-    return { card, url: null, notes: [], citations: [], ms: 0 }
+    return {
+      card,
+      url: null,
+      notes: [],
+      citations: [],
+      ms: 0,
+      unavailable: true,
+    }
   }
 }
 
 async function fetchRaw(input: PipelineInput, query: string) {
-  const result = await callGrok({
-    apiKey: input.apiKey,
-    model: input.researchModel,
-    system: RAW_COMPS_PROMPT,
-    text: `Find live raw sold comps for: ${query}`,
-    search: true,
-  })
-  const parsed = parseJson(result.text, rawResultSchema)
-  return {
-    comp: {
-      average: parsed.average,
-      saleCount: parsed.saleCount,
-      sourceTag: parsed.sourceTag,
-      estimationMethod: parsed.estimationMethod,
-    },
-    urls: parsed.sourceUrls,
-    notes: parsed.notes,
-    citations: result.citations,
-    ms: result.ms,
+  try {
+    const result = await callStructured({
+      apiKey: input.apiKey,
+      model: input.researchModel,
+      system: RAW_COMPS_PROMPT,
+      text: `Find live raw sold comps for: ${query}`,
+      search: true,
+      format: { name: 'raw', schema: RAW_COMPS_JSON_SCHEMA },
+      schema: rawResultSchema,
+    })
+    return {
+      comp: {
+        average: result.data.average,
+        saleCount: result.data.saleCount,
+        sourceTag: result.data.sourceTag,
+        estimationMethod: result.data.estimationMethod,
+      },
+      urls: result.data.sourceUrls,
+      notes: result.data.notes,
+      citations: result.citations,
+      ms: result.ms,
+      unavailable: false,
+    }
+  } catch {
+    return {
+      comp: UNAVAILABLE_COMP,
+      urls: [],
+      notes: [],
+      citations: [],
+      ms: 0,
+      unavailable: true,
+    }
   }
 }
 
 async function fetchGraded(input: PipelineInput, query: string) {
-  const result = await callGrok({
-    apiKey: input.apiKey,
-    model: input.researchModel,
-    system: GRADED_COMPS_PROMPT,
-    text: `Find live PSA 9 and PSA 10 sold comps for: ${query}`,
-    search: true,
-  })
-  const parsed = parseJson(result.text, gradedResultSchema)
-  return {
-    psa9: parsed.psa9,
-    psa10: parsed.psa10,
-    confidence: parsed.confidence,
-    urls: parsed.sourceUrls,
-    notes: parsed.marketNotes,
-    citations: result.citations,
-    ms: result.ms,
+  try {
+    const result = await callStructured({
+      apiKey: input.apiKey,
+      model: input.researchModel,
+      system: GRADED_COMPS_PROMPT,
+      text: `Find live PSA 9 and PSA 10 sold comps for: ${query}`,
+      search: true,
+      format: { name: 'graded', schema: GRADED_COMPS_JSON_SCHEMA },
+      schema: gradedResultSchema,
+    })
+    return {
+      psa9: result.data.psa9,
+      psa10: result.data.psa10,
+      confidence: result.data.confidence,
+      urls: result.data.sourceUrls,
+      notes: result.data.marketNotes,
+      citations: result.citations,
+      ms: result.ms,
+      unavailable: false,
+    }
+  } catch {
+    return {
+      psa9: UNAVAILABLE_COMP,
+      psa10: UNAVAILABLE_COMP,
+      confidence: 'low' as const,
+      urls: [],
+      notes: [],
+      citations: [],
+      ms: 0,
+      unavailable: true,
+    }
   }
 }
 
-function parseJson<T>(text: string, schema: z.ZodType<T>): T {
-  const json = extractJson(text)
-  if (!json) throw new Error('Model did not return JSON')
-  const parsed = schema.safeParse(JSON.parse(json))
-  if (!parsed.success) {
-    throw new Error(parsed.error.issues.map((issue) => issue.message).join('; '))
+async function callStructured<T>(
+  call: {
+    apiKey: string
+    model: string
+    system: string
+    text: string
+    images?: string[]
+    imageDetail?: 'low' | 'high'
+    search?: boolean
+    format: JsonSchemaFormat
+    schema: z.ZodType<T>
+  },
+): Promise<{ data: T; citations: string[]; ms: number }> {
+  const first = await callGrok(call)
+  const parsed = tryParse(first.text, call.schema)
+  if (parsed.success) {
+    return { data: parsed.data, citations: first.citations, ms: first.ms }
   }
-  return parsed.data
+
+  const repaired = await callGrok({
+    ...call,
+    search: false,
+    images: undefined,
+    text: `The previous answer was not valid JSON for the ${call.format.name} schema.\nValidation issues:\n${parsed.error}\n\nPrevious answer:\n${first.text.slice(0, 8000)}\n\nReturn only a JSON object that matches the schema.`,
+  })
+  const second = tryParse(repaired.text, call.schema)
+  if (!second.success) {
+    throw new Error(second.error)
+  }
+  return {
+    data: second.data,
+    citations: [...first.citations, ...repaired.citations],
+    ms: first.ms + repaired.ms,
+  }
+}
+
+function tryParse<T>(text: string, schema: z.ZodType<T>): { success: true; data: T } | { success: false; error: string } {
+  const json = extractJson(text)
+  if (!json) return { success: false, error: 'Model did not return JSON' }
+  try {
+    const parsed = schema.safeParse(JSON.parse(json))
+    if (!parsed.success) {
+      return { success: false, error: parsed.error.issues.map((issue) => issue.message).join('; ') }
+    }
+    return { success: true, data: parsed.data }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'JSON parse failed' }
+  }
 }
 
 function uniqueUrls(urls: Array<string | null | undefined>): string[] {
@@ -224,5 +329,5 @@ function uniqueUrls(urls: Array<string | null | undefined>): string[] {
 }
 
 function uniqueNotes(notes: string[]): string[] {
-  return [...new Set(notes.map((note) => note.trim()).filter(Boolean))].slice(0, 6)
+  return [...new Set(notes.map((note) => note.trim()).filter(Boolean))].slice(0, 8)
 }

@@ -1,12 +1,19 @@
 const XAI_RESPONSES_URL = 'https://api.grok.com/v1/responses'
 
+export interface JsonSchemaFormat {
+  name: string
+  schema: Record<string, unknown>
+}
+
 export interface XaiCall {
   apiKey: string
   model: string
   system: string
   text: string
   images?: string[]
+  imageDetail?: 'low' | 'high'
   search?: boolean
+  format: JsonSchemaFormat
 }
 
 interface XaiResponse {
@@ -14,7 +21,7 @@ interface XaiResponse {
     type?: string
     content?: Array<{ type?: string; text?: string; annotations?: Array<{ url?: string }> }>
   }>
-  output_text?: string
+  output_text?: string | null
   citations?: Array<string | { url?: string }>
 }
 
@@ -22,7 +29,11 @@ export async function callGrok(call: XaiCall): Promise<{ text: string; citations
   const started = Date.now()
   const content: unknown[] = [{ type: 'input_text', text: call.text }]
   for (const image of call.images ?? []) {
-    content.push({ type: 'input_image', image_url: image, detail: 'low' })
+    content.push({
+      type: 'input_image',
+      image_url: image,
+      detail: call.imageDetail ?? 'high',
+    })
   }
 
   const body: Record<string, unknown> = {
@@ -32,6 +43,14 @@ export async function callGrok(call: XaiCall): Promise<{ text: string; citations
       { role: 'system', content: call.system },
       { role: 'user', content },
     ],
+    text: {
+      format: {
+        type: 'json_schema',
+        name: call.format.name,
+        schema: call.format.schema,
+        strict: true,
+      },
+    },
   }
   if (call.search) {
     body.tools = [{ type: 'web_search' }]
@@ -64,6 +83,7 @@ export async function callGrok(call: XaiCall): Promise<{ text: string; citations
 
 export function extractJson(text: string): string | null {
   const trimmed = text.trim()
+  if (!trimmed) return null
   if (trimmed.startsWith('{')) return trimmed
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
   if (fenced?.[1]) return fenced[1].trim()
@@ -78,7 +98,7 @@ function extractText(payload: XaiResponse): string {
   const chunks: string[] = []
   for (const item of payload.output ?? []) {
     for (const part of item.content ?? []) {
-      if (part.type === 'output_text' && part.text) chunks.push(part.text)
+      if (part.text) chunks.push(part.text)
     }
   }
   return chunks.join('\n').trim()
