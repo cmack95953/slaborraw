@@ -40,7 +40,7 @@ export function ReviewScans({
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-36">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-44">
         {cards.map((card) => {
           const id = card.analysis?.identification ?? card.previewIdentification
           const expanded = openId === card.id

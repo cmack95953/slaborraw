@@ -129,12 +129,12 @@ export function ScanScreen({
 
   return (
     <div className="fixed inset-0 z-40 bg-[#0b1220] text-white">
-      <div className="relative h-[70dvh] overflow-hidden bg-black" onClick={() => void snap()}>
+      <div className="relative h-[66dvh] overflow-hidden bg-black" onClick={() => void snap()}>
         <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className={`h-[58%] w-[62%] rounded-[22px] border-[3px] ${frameFlash ? 'border-white' : 'border-emerald-400'} shadow-[0_0_0_999px_rgba(2,6,23,0.28)]`} />
         </div>
-        <p className="pointer-events-none absolute left-1/2 top-[62%] -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs text-white">
+        <p className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs text-white">
           Fill frame with card, then tap to scan
         </p>
         {flight ? <img src={flight} alt="" className="scan-flight pointer-events-none absolute left-1/2 top-[36%] h-28 w-20 rounded-xl object-cover" /> : null}
@@ -174,7 +174,7 @@ export function ScanScreen({
           </p>
         ) : null}
         {error ? (
-          <div className="absolute inset-x-6 top-24 rounded-2xl bg-black/75 p-3 text-center text-sm" onClick={(event) => event.stopPropagation()}>
+          <div className="absolute inset-x-8 top-1/2 -translate-y-1/2 rounded-2xl bg-black/80 p-3 text-center text-sm" onClick={(event) => event.stopPropagation()}>
             <p>{error}</p>
             <button type="button" onClick={onFallback} className="mt-2 h-10 w-full rounded-xl bg-teal-300 text-sm font-semibold text-slate-950">
               Use photo picker
@@ -183,7 +183,7 @@ export function ScanScreen({
         ) : null}
       </div>
 
-      <section className="flex h-[30dvh] flex-col rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
+      <section className="flex h-[34dvh] flex-col rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
         <div className="flex items-center justify-between">
           <p className="text-lg font-semibold">Total {formatMoney(total, 2)}</p>
           <button
@@ -298,7 +298,7 @@ function ScanResult({
           <TraitBadges card={id} />
         </div>
         <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
-        <div className="mt-2 flex items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
             value={card.holdingKind === 'raw' ? card.condition : 'graded'}
             onChange={(event) => {
@@ -316,7 +316,7 @@ function ScanResult({
             <span className="w-4 text-center text-xs">{card.quantity}</span>
             <button type="button" onClick={() => onQuantity(card.quantity + 1)} className="h-8 w-8 rounded-full bg-white/5">+</button>
           </div>
-          <button type="button" onClick={onSolds} className="h-8 rounded-full border border-orange-400 px-2 text-xs font-semibold text-orange-300">
+          <button type="button" onClick={onSolds} className="h-8 shrink-0 whitespace-nowrap rounded-full border border-orange-400 px-2 text-xs font-semibold text-orange-300">
             Recent Solds
           </button>
         </div>
@@ -329,6 +329,7 @@ function Pill({ active, label, icon, onClick }: { active: boolean; label: string
   return (
     <button
       type="button"
+      aria-label={label || (icon ? 'Scanner control' : undefined)}
       onClick={onClick}
       className={`flex h-9 items-center gap-1 rounded-full px-3 text-xs font-semibold ${active ? 'bg-teal-300 text-slate-950' : 'bg-black/55 text-white'}`}
     >
