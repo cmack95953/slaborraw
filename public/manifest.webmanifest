@@ -1,0 +1,14 @@
+{
+  "name": "SlabOrRaw",
+  "short_name": "SlabOrRaw",
+  "start_url": "/slaborraw/",
+  "scope": "/slaborraw/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "description": "Snap trading cards and decide slab or raw.",
+  "icons": [
+    { "src": "/slaborraw/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/slaborraw/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

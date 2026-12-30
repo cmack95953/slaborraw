@@ -152,16 +152,66 @@ export const DEMO_ANALYSES: CardAnalysis[] = [
   }),
 ]
 
-export function demoQueue(): QueueCard[] {
-  return DEMO_ANALYSES.map((analysis, index) => ({
-    id: `example-${index + 1}`,
-    status: 'done' as const,
+function cardArt(label: string, accent: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="500" height="700" viewBox="0 0 500 700">
+    <rect width="500" height="700" rx="28" fill="#111827"/>
+    <rect x="28" y="28" width="444" height="644" rx="18" fill="#1e293b" stroke="${accent}" stroke-width="8"/>
+    <rect x="64" y="80" width="372" height="280" rx="12" fill="#0f172a"/>
+    <text x="250" y="430" text-anchor="middle" fill="#f8fafc" font-family="Inter, sans-serif" font-size="36">${label}</text>
+    <text x="250" y="480" text-anchor="middle" fill="#94a3b8" font-family="Inter, sans-serif" font-size="22">EXAMPLE DATA</text>
+  </svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+function blankCard(partial: Partial<QueueCard> & Pick<QueueCard, 'id' | 'status'>): QueueCard {
+  return {
     error: null,
     images: [],
     textOverride: '',
     textOnly: '',
-    analysis,
+    analysis: null,
     example: true,
-    createdAt: Date.now() - index * 1000,
-  }))
+    createdAt: Date.now(),
+    stage: null,
+    stageLabel: null,
+    previewName: null,
+    previewIdentification: null,
+    previewComps: null,
+    awaitingBack: false,
+    ...partial,
+  }
+}
+
+export function demoQueue(): QueueCard[] {
+  const done = DEMO_ANALYSES.map((analysis, index) =>
+    blankCard({
+      id: `example-${index + 1}`,
+      status: 'done',
+      images: [cardArt(analysis.identification.playerOrPokemon, index === 2 ? '#f43f5e' : '#10b981')],
+      analysis,
+      previewName: analysis.identification.playerOrPokemon,
+      createdAt: Date.now() - index * 1000,
+    }),
+  )
+
+  return [
+    blankCard({
+      id: 'example-live',
+      status: 'analyzing',
+      images: [cardArt('Scanning', '#38bdf8')],
+      stage: 'raw',
+      stageLabel: 'Raw comps',
+      previewName: 'Shohei Ohtani',
+      createdAt: Date.now() + 2,
+    }),
+    blankCard({
+      id: 'example-queued',
+      status: 'queued',
+      images: [cardArt('Queued', '#64748b')],
+      stageLabel: 'Waiting',
+      previewName: 'Next snap',
+      createdAt: Date.now() + 1,
+    }),
+    ...done,
+  ]
 }

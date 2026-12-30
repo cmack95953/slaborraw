@@ -21,4 +21,4 @@ export const QUEUE_STORAGE_KEY = 'slaborraw.queue'
 
 export const MAX_IMAGE_EDGE = 1600
 export const JPEG_QUALITY = 0.82
-export const ANALYZE_CONCURRENCY = 2
+export const ANALYZE_CONCURRENCY = 3

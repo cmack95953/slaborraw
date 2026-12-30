@@ -1,15 +1,21 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 
 interface Props {
   busy: boolean
   error: string | null
-  demoHint: boolean
   onSubmit: (passcode: string) => void
   onDemo: () => void
 }
 
-export function PasscodeScreen({ busy, error, demoHint, onSubmit, onDemo }: Props) {
+export function PasscodeScreen({ busy, error, onSubmit, onDemo }: Props) {
   const [value, setValue] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const reduce = useReducedMotion()
+
+  useEffect(() => {
+    inputRef.current?.focus()
+  }, [])
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -17,54 +23,42 @@ export function PasscodeScreen({ busy, error, demoHint, onSubmit, onDemo }: Prop
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md rounded-3xl border border-slate-700/80 bg-[#1e293b] p-6 shadow-2xl shadow-black/40 sm:p-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-400">Collector desk</p>
-        <h1 className="mt-2 font-display text-4xl text-white">SlabOrRaw</h1>
-        <p className="mt-3 text-sm leading-6 text-slate-300">
-          PSA grading ROI and submission assistant for sports cards and Pokémon. Enter the app passcode to
-          unlock live card analysis.
+    <div className="flex min-h-dvh items-center justify-center px-5 safe-top safe-bottom">
+      <motion.div
+        initial={reduce ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-sm rounded-[28px] border border-white/10 bg-[#1e293b]/90 p-6 shadow-2xl shadow-black/40"
+      >
+        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-emerald-400">SlabOrRaw</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">Unlock the desk</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-400">
+          Snap cards, price them from live comps, and decide slab or raw. The passcode stays on this phone for 30 days.
         </p>
-        <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
-          <label className="block text-sm font-medium text-slate-200">
-            Passcode
-            <input
-              autoFocus
-              type="password"
-              autoComplete="current-password"
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              className="mt-2 w-full rounded-xl border border-slate-600 bg-[#0f172a] px-3 py-3 text-white outline-none ring-emerald-400/0 transition focus:border-emerald-400 focus:ring-4 focus:ring-emerald-400/20"
-              placeholder="••••••••"
-            />
-          </label>
+        <form className="mt-6 space-y-3" onSubmit={handleSubmit}>
+          <input
+            ref={inputRef}
+            autoFocus
+            type="password"
+            autoComplete="current-password"
+            enterKeyHint="go"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            className="h-12 w-full rounded-2xl border border-white/10 bg-[#0f172a] px-4 text-base text-white outline-none focus:border-emerald-400"
+            placeholder="Passcode"
+          />
           {error ? <p className="text-sm text-rose-300">{error}</p> : null}
           <button
             type="submit"
             disabled={busy || !value.trim()}
-            className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-12 w-full rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950 disabled:opacity-50"
           >
-            {busy ? 'Checking…' : 'Unlock'}
+            {busy ? 'Checking…' : 'Continue'}
           </button>
         </form>
-        <button
-          type="button"
-          onClick={onDemo}
-          className="mt-3 w-full rounded-xl border border-slate-600 px-4 py-3 text-sm font-medium text-slate-200 hover:border-slate-400"
-        >
+        <button type="button" onClick={onDemo} className="mt-3 h-12 w-full rounded-2xl border border-white/10 text-sm font-medium text-slate-200">
           View example data
         </button>
-        {demoHint ? (
-          <p className="mt-3 text-xs leading-5 text-amber-200">
-            Demo mode is on. Example cards are labeled EXAMPLE DATA and are not live market comps.
-          </p>
-        ) : (
-          <p className="mt-3 text-xs leading-5 text-slate-400">
-            The passcode stays on this device for 30 days. Live analysis needs the Worker; example data works
-            without it.
-          </p>
-        )}
-      </div>
+      </motion.div>
     </div>
   )
 }

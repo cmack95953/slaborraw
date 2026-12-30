@@ -3,10 +3,12 @@ main = "src/index.ts"
 compatibility_date = "2026-12-30"
 compatibility_flags = ["nodejs_compat"]
 
-# grok-4.7 is the newest model on this account that accepts image input and web_search.
-# Override here if you need a different vision+tools model.
+# Identify uses the fast non-reasoning vision model. Research runs checklist + comps in parallel.
+# MODEL remains a fallback for RESEARCH_MODEL.
 [vars]
-MODEL = "grok-4.7"
+MODEL = "grok-4.20-0309-non-reasoning"
+IDENTIFY_MODEL = "grok-4.20-0309-non-reasoning"
+RESEARCH_MODEL = "grok-4.20-0309-non-reasoning"
 ALLOWED_ORIGINS = "https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
 
 [observability]
@@ -23,3 +25,4 @@ head_sampling_rate = 0.05
 # Secrets (do not put values here):
 #   npx wrangler secret put XAI_API_KEY
 #   npx wrangler secret put APP_PASSCODE
+# Free plan: do not set [limits] cpu_ms.

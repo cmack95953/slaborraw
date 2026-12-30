@@ -1,23 +1,25 @@
-import { analyzeRequestSchema } from './schema'
-import { analyzeWithGrok } from './xai'
+import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './schema'
+import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
+import { runPipeline, type PipelineEvent } from './pipeline'
 
-const DEFAULT_MODEL = 'grok-4.7'
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
-const RATE_LIMIT = 12
+const RATE_LIMIT = 40
 const RATE_WINDOW_MS = 60_000
 
 interface Env {
   XAI_API_KEY: string
   APP_PASSCODE: string
   MODEL?: string
+  IDENTIFY_MODEL?: string
+  RESEARCH_MODEL?: string
   ALLOWED_ORIGINS?: string
 }
 
 const hits = new Map<string, number[]>()
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const origin = request.headers.get('Origin')
     const cors = corsHeaders(origin, env)
 
@@ -30,7 +32,15 @@ export default {
     if (url.pathname === '/health' && request.method === 'GET') {
       const auth = await authorize(request, env)
       if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
-      return json({ ok: true, model: env.MODEL || DEFAULT_MODEL }, 200, cors)
+      return json(
+        {
+          ok: true,
+          identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
+          researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
+        },
+        200,
+        cors,
+      )
     }
 
     if (url.pathname === '/analyze' && request.method === 'POST') {
@@ -60,6 +70,10 @@ export default {
       }
 
       const { images, textOverride, textOnly } = parsed.data
+      const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
+        ? (raw as { cacheKey: string }).cacheKey.slice(0, 128)
+        : ''
+
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {
         return json({ error: 'Provide at least one image or card details' }, 400, cors)
       }
@@ -69,31 +83,103 @@ export default {
       if (images.some((image) => !image.startsWith('data:image/'))) {
         return json({ error: 'Images must be data URLs' }, 400, cors)
       }
-
       if (!env.XAI_API_KEY) {
         return json({ error: 'Worker is missing XAI_API_KEY' }, 500, cors)
       }
 
-      try {
-        const analysis = await analyzeWithGrok({
-          apiKey: env.XAI_API_KEY,
-          model: env.MODEL || DEFAULT_MODEL,
-          images,
-          textOverride,
-          textOnly,
+      const wantsStream = (request.headers.get('Accept') || '').includes('application/x-ndjson')
+      const cached = cacheKey ? await readCache(cacheKey) : null
+      if (cached) {
+        if (!wantsStream) return json({ analysis: cached, cached: true }, 200, cors)
+        return streamEvents(cors, async (emit) => {
+          emit({ type: 'done', analysis: cached })
         })
-        console.log(JSON.stringify({ message: 'analyze_ok', model: env.MODEL || DEFAULT_MODEL, images: images.length }))
-        return json({ analysis }, 200, cors)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Analysis failed'
-        console.error(JSON.stringify({ message: 'analyze_failed', error: message }))
-        return json({ error: message }, 502, cors)
       }
+
+      const input = {
+        apiKey: env.XAI_API_KEY,
+        identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
+        researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
+        images,
+        textOverride,
+        textOnly,
+      }
+
+      if (!wantsStream) {
+        try {
+          const analysis = await runPipeline(input, () => undefined)
+          if (cacheKey) ctx.waitUntil(writeCache(cacheKey, analysis))
+          return json({ analysis }, 200, cors)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Analysis failed'
+          return json({ error: message }, 502, cors)
+        }
+      }
+
+      return streamEvents(cors, async (emit) => {
+        try {
+          const analysis = await runPipeline(input, emit)
+          if (cacheKey) ctx.waitUntil(writeCache(cacheKey, analysis))
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Analysis failed'
+          emit({ type: 'error', error: message })
+        }
+      })
     }
 
     return json({ error: 'Not found' }, 404, cors)
   },
 } satisfies ExportedHandler<Env>
+
+function streamEvents(cors: HeadersInit, work: (emit: (event: PipelineEvent) => void) => Promise<void>): Response {
+  const { readable, writable } = new TransformStream()
+  const writer = writable.getWriter()
+  const encoder = new TextEncoder()
+
+  const emit = (event: PipelineEvent) => {
+    void writer.write(encoder.encode(`${JSON.stringify(event)}\n`))
+  }
+
+  void work(emit).finally(() => {
+    void writer.close()
+  })
+
+  return new Response(readable, {
+    headers: {
+      ...cors,
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  })
+}
+
+async function readCache(key: string): Promise<CardAnalysis | null> {
+  try {
+    const hit = await caches.default.match(cacheRequest(key))
+    if (!hit) return null
+    const parsed = cardAnalysisSchema.safeParse(await hit.json())
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
+async function writeCache(key: string, analysis: unknown): Promise<void> {
+  try {
+    await caches.default.put(
+      cacheRequest(key),
+      new Response(JSON.stringify(analysis), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=86400' },
+      }),
+    )
+  } catch {
+    // Cache is best-effort on the free plan.
+  }
+}
+
+function cacheRequest(key: string): Request {
+  return new Request(`https://slaborraw-cache.internal/${encodeURIComponent(key)}`)
+}
 
 async function authorize(request: Request, env: Env): Promise<{ ok: boolean }> {
   const provided = request.headers.get('X-App-Passcode') || ''
@@ -131,7 +217,7 @@ function corsHeaders(origin: string | null, env: Env): HeadersInit {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-App-Passcode',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-App-Passcode',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   }

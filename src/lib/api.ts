@@ -1,5 +1,5 @@
 import { API_URL, PASSCODE_HEADER } from '../config'
-import type { AnalyzeRequest, CardAnalysis } from '../types'
+import type { AnalyzeRequest, AnalyzeStage, CardAnalysis, CardIdentification } from '../types'
 
 export class ApiError extends Error {
   status: number
@@ -9,20 +9,14 @@ export class ApiError extends Error {
   }
 }
 
-export function isDemoQuery(): boolean {
-  return new URLSearchParams(window.location.search).get('demo') === '1'
+export interface AnalyzeHandlers {
+  onStage?: (stage: AnalyzeStage, label: string) => void
+  onIdentified?: (name: string, identification: CardIdentification) => void
+  onPartial?: (comps: Partial<CardAnalysis['comps']>) => void
 }
 
-export async function pingApi(passcode: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${API_URL}/health`, {
-      method: 'GET',
-      headers: { [PASSCODE_HEADER]: passcode },
-    })
-    return response.ok
-  } catch {
-    return false
-  }
+export function isDemoQuery(): boolean {
+  return new URLSearchParams(window.location.search).get('demo') === '1'
 }
 
 export async function verifyPasscode(passcode: string): Promise<'ok' | 'unauthorized' | 'unreachable'> {
@@ -39,27 +33,73 @@ export async function verifyPasscode(passcode: string): Promise<'ok' | 'unauthor
   }
 }
 
-export async function analyzeCard(passcode: string, payload: AnalyzeRequest): Promise<CardAnalysis> {
+export async function analyzeCard(
+  passcode: string,
+  payload: AnalyzeRequest & { cacheKey?: string },
+  handlers: AnalyzeHandlers = {},
+): Promise<CardAnalysis> {
   const response = await fetch(`${API_URL}/analyze`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson',
       [PASSCODE_HEADER]: passcode,
     },
     body: JSON.stringify(payload),
   })
 
-  if (response.status === 401) {
-    throw new ApiError('Passcode rejected', 401)
+  if (response.status === 401) throw new ApiError('Passcode rejected', 401)
+
+  const contentType = response.headers.get('Content-Type') || ''
+  if (contentType.includes('ndjson') && response.body) {
+    return readNdjson(response, handlers)
   }
 
   const data = (await response.json().catch(() => null)) as
     | { analysis?: CardAnalysis; error?: string }
     | null
-
   if (!response.ok || !data?.analysis) {
     throw new ApiError(data?.error || `Analyze failed (${response.status})`, response.status)
   }
-
   return data.analysis
+}
+
+async function readNdjson(response: Response, handlers: AnalyzeHandlers): Promise<CardAnalysis> {
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let analysis: CardAnalysis | null = null
+  let error: string | null = null
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.trim()) continue
+      const event = JSON.parse(line) as {
+        type: string
+        stage?: AnalyzeStage
+        label?: string
+        name?: string
+        identification?: CardIdentification
+        comps?: Partial<CardAnalysis['comps']>
+        analysis?: CardAnalysis
+        error?: string
+      }
+      if (event.type === 'stage' && event.stage) handlers.onStage?.(event.stage, event.label || event.stage)
+      if (event.type === 'identified' && event.name && event.identification) {
+        handlers.onIdentified?.(event.name, event.identification)
+      }
+      if (event.type === 'partial' && event.comps) handlers.onPartial?.(event.comps)
+      if (event.type === 'done' && event.analysis) analysis = event.analysis
+      if (event.type === 'error') error = event.error || 'Analysis failed'
+    }
+  }
+
+  if (error) throw new ApiError(error, response.status || 502)
+  if (!analysis) throw new ApiError('Analysis stream ended without a result', 502)
+  return analysis
 }

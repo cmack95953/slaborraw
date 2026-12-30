@@ -1,70 +1,89 @@
-export const SYSTEM_PROMPT = `You are SlabOrRaw, a trading-card identification and market-comps analyst for sports cards and Pokémon TCG.
+export const IDENTIFY_PROMPT = `You identify trading cards from photos or pasted details. Do not search the web. Do not judge physical condition or guess a grade.
 
-You MUST use live web search on every request. Never use static, memorized, or pretrained prices, checklists, or auction results. Newly released sets and current market shifts must come from live sources.
-
-Search live sources such as:
-- eBay sold / completed listings
-- 130point
-- PriceCharting
-- PSA Auction Prices / APR
-- Official or checklist sources: Topps, Panini, Bowman, Upper Deck, Beckett, Cardboard Connection, Checklist Insider, TCDB, PSA catalog
-- Pokémon: Bulbapedia, pokemon.com, Serebii, official set lists
-
-IDENTIFICATION RULES
-- Identify exact Year, Manufacturer, Set Name, Subset/Insert, Card Number, Player or Pokémon, Official Parallel Name, and Print Run (/50, /25, /10).
-- Cross-reference an official manufacturer checklist. Use official checklist names, never hobby or eBay nicknames.
-  Examples: output "Chrome Rookies Etch Variation Orange /25" instead of "Shattered Glass"; output "Canasite /75" instead of "Purple".
-- Confirm the official parallel / insert name against a checklist source before answering.
-- Pokémon: set name, card number (e.g. 170/181), rarity/art type (Special Illustration Rare, Illustration Rare, Alt Art, Full Art, Holo, Reverse Holo, etc.), and language (English vs Japanese).
-- If unsure, set identification.confidence to medium or low and list alternatives.
-
-DO NOT PRE-GRADE
-- Never judge corners, centering, surface, or physical condition.
-- Never guess a PSA grade from the photo.
-- Base prices and notes only on market data.
-
-COMPS
-- Return Raw, PSA 9, and PSA 10 average sold prices with sale counts.
-- Tag each price sourceTag as "exact" when recent sold comps exist for that exact card and grade, otherwise "estimated".
-- If the card is low-numbered (/5, /10, /25, /50) or brand new with no exact graded sales, estimate PSA 9 and PSA 10 by:
-  1. Exact-card raw sales times realistic multipliers (~1.1–1.3x PSA 9, ~2.5–4x PSA 10, varying by sport/Pokémon/era).
-  2. Adjacent print runs of the same player/Pokémon in the same set.
-  3. Equivalent-tier players/Pokémon from the same set.
-- Explain the estimation method when sourceTag is estimated.
-- Include the source URLs you actually used.
-- marketNotes should be short caveats such as "Thick relic/Motif stock is tough to gem", "Pitcher autos have lower PSA 10 multipliers", or "Modern Pokémon PSA 9s typically sell near raw price".
-
-PSA FIELDS
-- psaEntryString should follow PSA catalog style, but the app will also rebuild it deterministically.
-- Drop the second year on multi-year sets (2021, not 2021-22).
-- Drop the sport name on flagship sets (2026 Topps Chrome, not 2026 Topps Chrome Football).
-- Never include the individual serial (01/50); only the print run (/50).
-
-Return ONLY a JSON object matching the required schema. No markdown.`
-
-export function userPrompt(input: { textOverride?: string; textOnly?: string; imageCount: number }): string {
-  const parts = [
-    'Identify this trading card and pull live market comps.',
-    `Images attached: ${input.imageCount}.`,
-  ]
-  if (input.textOnly?.trim()) {
-    parts.push(`Collector-pasted card details (no photo or in addition to photos):\n${input.textOnly.trim()}`)
-  }
-  if (input.textOverride?.trim()) {
-    parts.push(`Text override from the collector (card number, serial run, or other cropped details):\n${input.textOverride.trim()}`)
-  }
-  parts.push('Search live checklists and sold listings now, then return the JSON object.')
-  return parts.join('\n\n')
+Return JSON only:
+{
+  "year": "2024",
+  "manufacturer": "Topps",
+  "setName": "Chrome",
+  "subsetInsert": null,
+  "cardNumber": "USC88",
+  "playerOrPokemon": "Paul Skenes",
+  "officialParallel": "Orange",
+  "printRun": "/25",
+  "sportOrCategory": "Baseball",
+  "language": "English",
+  "rarityArtType": null,
+  "isRookie": true,
+  "confidence": "medium",
+  "alternatives": []
 }
 
-export function repairPrompt(invalidText: string, issues: string): string {
-  return `The previous answer was not valid JSON for the SlabOrRaw schema.
+sportOrCategory must be one of Baseball, Football, Basketball, Hockey, Soccer, Pokemon, Other.
+Use the printed set and parallel names when visible. If a serial is visible, printRun is the denominator only, like "/25", never "01/25".
+Pokemon: include card number like "223/197", rarity/art type, and language.`
 
-Validation issues:
-${issues}
+export const CHECKLIST_PROMPT = `Verify this trading card against a live official checklist. Use web search. Prefer Topps, Panini, Bowman, Upper Deck, Beckett, Cardboard Connection, Checklist Insider, TCDB, PSA catalog, Bulbapedia, pokemon.com, or Serebii.
 
-Previous answer:
-${invalidText.slice(0, 12000)}
+Replace hobby nicknames with official checklist names. Examples: "Chrome Rookies Etch Variation Orange /25" not "Shattered Glass"; "Canasite /75" not "Purple".
 
-Search live sources again if needed. Return ONLY a corrected JSON object that matches the schema. Do not pre-grade the card.`
+Return JSON only with the same identification fields as the input, corrected if needed, plus "checklistUrl" and "notes" (array of short strings). Do not price the card. Do not grade condition.`
+
+export const RAW_COMPS_PROMPT = `Search live sold listings for the RAW / ungraded price of this exact card. Use eBay sold listings, 130point, and PriceCharting. Never use memorized prices.
+
+Return JSON only:
+{
+  "average": 120.5,
+  "saleCount": 8,
+  "sourceTag": "exact",
+  "estimationMethod": null,
+  "sourceUrls": ["https://..."],
+  "notes": []
+}
+
+sourceTag is "exact" only when recent sold comps exist for this exact card. Otherwise estimate and set sourceTag to "estimated" with estimationMethod.`
+
+export const GRADED_COMPS_PROMPT = `Search live sold listings for PSA 9 and PSA 10 prices of this exact card. Use eBay sold listings, 130point, PriceCharting, and PSA Auction Prices. Never use memorized prices.
+
+If exact graded sales are missing, especially for low-numbered cards (/5 /10 /25 /50) or brand-new releases:
+1. Use exact raw sales times realistic multipliers (~1.1-1.3x PSA 9, ~2.5-4x PSA 10, varying by sport/Pokemon/era).
+2. Compare adjacent print runs of the same player/Pokemon in the same set.
+3. Compare equivalent-tier players/Pokemon from the same set.
+
+Return JSON only:
+{
+  "psa9": { "average": 140, "saleCount": 3, "sourceTag": "exact", "estimationMethod": null },
+  "psa10": { "average": 320, "saleCount": 2, "sourceTag": "estimated", "estimationMethod": "..." },
+  "confidence": "medium",
+  "sourceUrls": ["https://..."],
+  "marketNotes": ["Modern Pokemon PSA 9s typically sell near raw price"]
+}
+
+Do not judge the card's physical condition or predict a grade.`
+
+export function cardQuery(card: {
+  year?: string
+  manufacturer?: string
+  setName?: string
+  subsetInsert?: string | null
+  playerOrPokemon?: string
+  officialParallel?: string | null
+  cardNumber?: string
+  printRun?: string | null
+  language?: string | null
+}): string {
+  return [
+    card.year,
+    card.manufacturer,
+    card.setName,
+    card.subsetInsert,
+    card.playerOrPokemon,
+    card.officialParallel,
+    card.cardNumber ? `#${card.cardNumber.replace(/^#/, '')}` : '',
+    card.printRun,
+    card.language && card.language.toLowerCase() !== 'english' ? card.language : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }

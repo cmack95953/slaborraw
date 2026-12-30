@@ -60,6 +60,7 @@ export const analyzeRequestSchema = z.object({
   images: z.array(z.string()).max(4).default([]),
   textOverride: z.string().max(2000).optional(),
   textOnly: z.string().max(4000).optional(),
+  cacheKey: z.string().max(128).optional(),
 })
 
 export const ANALYSIS_JSON_SCHEMA = {

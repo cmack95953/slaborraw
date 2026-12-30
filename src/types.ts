@@ -2,6 +2,7 @@ export type CompSourceTag = 'exact' | 'estimated'
 export type Confidence = 'high' | 'medium' | 'low'
 export type VerdictKind = 'GRADE' | 'BORDERLINE' | 'SELL_RAW'
 export type CardStatus = 'queued' | 'analyzing' | 'done' | 'error'
+export type AnalyzeStage = 'identifying' | 'checklist' | 'raw' | 'graded' | 'calculating'
 export type SportOrCategory =
   | 'Baseball'
   | 'Football'
@@ -96,6 +97,12 @@ export interface QueueCard {
   analysis: CardAnalysis | null
   example: boolean
   createdAt: number
+  stage: AnalyzeStage | null
+  stageLabel: string | null
+  previewName: string | null
+  previewIdentification: CardIdentification | null
+  previewComps: Partial<CardAnalysis['comps']> | null
+  awaitingBack: boolean
 }
 
 export interface AnalyzeRequest {

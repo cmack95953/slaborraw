@@ -1,16 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { CardDetail } from './components/CardDetail'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Camera, Download, LayoutGrid, Rows3, Settings2 } from 'lucide-react'
+import { CardTile } from './components/CardTile'
 import { PasscodeScreen } from './components/PasscodeScreen'
-import { QueueBoard } from './components/QueueBoard'
-import { SettingsBar } from './components/SettingsBar'
-import { UploadZone, type PendingImage } from './components/UploadZone'
 import { ANALYZE_CONCURRENCY } from './config'
 import { analyzeCard, isDemoQuery, verifyPasscode } from './lib/api'
+import { blobToDataUrl, compressImage, hashBlob } from './lib/compress'
+import { loadCards, loadImage, saveCards, saveImage, type StoredCard } from './lib/db'
 import { demoQueue } from './lib/demoData'
 import { downloadText, psaExportLines, queueToCsv } from './lib/export'
-import { DEFAULT_SETTINGS } from './lib/roi'
-import { clearPasscode, loadPasscode, loadQueue, loadSettings, savePasscode, saveQueue, saveSettings } from './lib/storage'
+import { computeRoi, formatMoney } from './lib/roi'
+import { computeVerdict } from './lib/verdict'
+import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings } from './lib/storage'
 import type { QueueCard, RoiSettings } from './types'
+
+const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
+const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((mod) => ({ default: mod.SettingsSheet })))
 
 export default function App() {
   const demoQuery = isDemoQuery()
@@ -20,30 +24,47 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [settings, setSettings] = useState<RoiSettings>(() => loadSettings())
-  const [queue, setQueue] = useState<QueueCard[]>(() => {
-    const stored = loadQueue()
-    if (stored.length) return stored
-    return []
-  })
-  const [pending, setPending] = useState<PendingImage[]>([])
-  const [pairFrontBack, setPairFrontBack] = useState(false)
-  const [textOnly, setTextOnly] = useState('')
+  const [queue, setQueue] = useState<QueueCard[]>([])
+  const [ready, setReady] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [tableView, setTableView] = useState(false)
+  const [frontBack, setFrontBack] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  const processing = useRef(false)
-  const queueRef = useRef(queue)
+  const [addBackId, setAddBackId] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const backRef = useRef<HTMLInputElement>(null)
+  const queueRef = useRef<QueueCard[]>([])
+  const running = useRef(0)
+  const objectUrls = useRef<string[]>([])
 
   const selected = queue.find((card) => card.id === selectedId) ?? null
-  const analyzing = queue.some((card) => card.status === 'queued' || card.status === 'analyzing')
 
   useEffect(() => {
     saveSettings(settings)
   }, [settings])
 
   useEffect(() => {
+    let cancelled = false
+    void restoreQueue().then((cards) => {
+      if (cancelled) return
+      if (cards.length) setQueue(cards)
+      else if (demoQuery) {
+        setDemoMode(true)
+        setQueue(demoQueue())
+      }
+      setReady(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [demoQuery])
+
+  useEffect(() => {
     queueRef.current = queue
-    saveQueue(queue)
-  }, [queue])
+    if (!ready || demoMode) return
+    void persist(queue)
+  }, [queue, ready, demoMode])
 
   useEffect(() => {
     if (!unlocked || demoMode || !passcode) return
@@ -54,62 +75,54 @@ export default function App() {
         setUnlocked(false)
         setAuthError('Saved passcode was rejected.')
       }
-      if (result === 'unreachable') {
-        setDemoMode(true)
-        setQueue((current) => (current.length ? current : demoQueue()))
-      }
     })
   }, [unlocked, demoMode, passcode])
 
   useEffect(() => {
-    if (!unlocked || demoMode || processing.current) return
-    const next = queue.find((card) => card.status === 'queued')
-    if (!next || !passcode) return
-    processing.current = true
-    void runQueue(passcode)
-  }, [queue, unlocked, demoMode, passcode])
+    if (!ready || !unlocked || demoMode || !passcode) return
+    pump(passcode)
+  }, [queue, ready, unlocked, demoMode, passcode])
 
-  async function runQueue(code: string) {
-    try {
-      while (true) {
-        const batch = takeQueued(ANALYZE_CONCURRENCY)
-        if (!batch.length) break
-        await Promise.all(batch.map((card) => analyzeOne(code, card)))
-      }
-    } finally {
-      processing.current = false
+  function pump(code: string) {
+    const slots = ANALYZE_CONCURRENCY - running.current
+    if (slots <= 0) return
+    const next = queueRef.current.filter((card) => card.status === 'queued' && !card.example && !card.awaitingBack).slice(0, slots)
+    for (const card of next) {
+      running.current += 1
+      patch(card.id, { status: 'analyzing', stage: 'identifying', stageLabel: 'Identifying' })
+      void analyzeOne(code, card).finally(() => {
+        running.current -= 1
+        pump(code)
+      })
     }
-  }
-
-  function takeQueued(limit: number): QueueCard[] {
-    const picked: QueueCard[] = []
-    const next = queueRef.current.map((card) => {
-      if (card.status === 'queued' && picked.length < limit) {
-        const analyzingCard = { ...card, status: 'analyzing' as const }
-        picked.push(analyzingCard)
-        return analyzingCard
-      }
-      return card
-    })
-    queueRef.current = next
-    setQueue(next)
-    return picked
   }
 
   async function analyzeOne(code: string, card: QueueCard) {
     try {
-      const analysis = await analyzeCard(code, {
-        images: card.images,
-        textOverride: card.textOverride || undefined,
-        textOnly: card.textOnly || undefined,
-      })
-      setQueue((current) => {
-        const next = current.map((item) =>
-          item.id === card.id ? { ...item, status: 'done' as const, analysis, error: null } : item,
-        )
-        queueRef.current = next
-        return next
-      })
+      const images = await Promise.all(
+        card.images.map(async (src) => (src.startsWith('data:') ? src : blobToDataUrl(await (await fetch(src)).blob()))),
+      )
+      const cacheKey = images[0] ? await hashBlob(await (await fetch(images[0])).blob()) : card.textOnly
+      const analysis = await analyzeCard(
+        code,
+        {
+          images,
+          textOverride: card.textOverride || undefined,
+          textOnly: card.textOnly || undefined,
+          cacheKey,
+        },
+        {
+          onStage: (stage, label) => patch(card.id, { stage, stageLabel: label }),
+          onIdentified: (name, identification) => patch(card.id, { previewName: name, previewIdentification: identification }),
+          onPartial: (comps) =>
+            setQueue((current) =>
+              current.map((item) =>
+                item.id === card.id ? { ...item, previewComps: { ...item.previewComps, ...comps } } : item,
+              ),
+            ),
+        },
+      )
+      patch(card.id, { status: 'done', analysis, error: null, stage: null, stageLabel: null, previewName: analysis.identification.playerOrPokemon })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Analysis failed'
       if (message === 'Passcode rejected') {
@@ -117,13 +130,41 @@ export default function App() {
         setUnlocked(false)
         setPasscode(null)
       }
-      setQueue((current) => {
-        const next = current.map((item) =>
-          item.id === card.id ? { ...item, status: 'error' as const, error: message } : item,
-        )
-        queueRef.current = next
-        return next
-      })
+      patch(card.id, { status: 'error', error: message, stageLabel: 'Error' })
+    }
+  }
+
+  function patch(id: string, update: Partial<QueueCard>) {
+    setQueue((current) => current.map((card) => (card.id === id ? { ...card, ...update } : card)))
+  }
+
+  async function handleFiles(files: FileList | null, asBack = false) {
+    if (!files?.length) return
+    for (const file of [...files]) {
+      const blob = await compressImage(file)
+      const url = URL.createObjectURL(blob)
+      objectUrls.current.push(url)
+      const imageId = crypto.randomUUID()
+      if (!demoMode) await saveImage(imageId, blob)
+
+      if (asBack && addBackId) {
+        patch(addBackId, { images: [...(queueRef.current.find((card) => card.id === addBackId)?.images ?? []), url], awaitingBack: false, status: 'queued' })
+        setAddBackId(null)
+        flash('Back added')
+        continue
+      }
+
+      const waiting = frontBack ? queueRef.current.find((card) => card.awaitingBack) : null
+      if (waiting) {
+        patch(waiting.id, { images: [...waiting.images, url], awaitingBack: false, status: demoMode ? 'done' : 'queued' })
+        flash('Back captured')
+        continue
+      }
+
+      const card = newCard(url, frontBack)
+      setQueue((current) => [card, ...current])
+      setAddBackId(card.id)
+      flash(frontBack ? 'Front captured — snap the back' : 'Front captured')
     }
   }
 
@@ -139,186 +180,207 @@ export default function App() {
     savePasscode(value)
     setPasscode(value)
     setUnlocked(true)
-    if (result === 'unreachable') {
+    if (result === 'unreachable' && !queueRef.current.length) {
       setDemoMode(true)
-      setQueue((current) => (current.length ? current : demoQueue()))
+      setQueue(demoQueue())
     }
   }
 
   function enterDemo() {
     setDemoMode(true)
     setUnlocked(true)
-    setQueue((current) => (current.some((card) => card.example) ? current : [...demoQueue(), ...current]))
+    setQueue(demoQueue())
   }
 
-  function queueCards() {
-    const cards: QueueCard[] = []
-    if (pending.length) {
-      if (pairFrontBack) {
-        for (let i = 0; i < pending.length; i += 2) {
-          const images = pending.slice(i, i + 2).map((image) => image.dataUrl)
-          cards.push(newCard({ images, textOverride: textOnly, textOnly: '' }))
-        }
-      } else {
-        for (const image of pending) {
-          cards.push(newCard({ images: [image.dataUrl], textOverride: textOnly, textOnly: '' }))
-        }
-      }
-    } else if (textOnly.trim()) {
-      cards.push(newCard({ images: [], textOverride: '', textOnly: textOnly.trim() }))
-    }
-
-    if (demoMode) {
-      setToast('Demo mode cannot call live search. Deploy the Worker and unlock with the passcode for real cards.')
-      setQueue((current) => [
-        ...cards.map((card) => ({
-          ...card,
-          status: 'error' as const,
-          error: 'Live analysis is unavailable in demo mode.',
-        })),
-        ...current,
-      ])
-    } else {
-      setQueue((current) => [...cards, ...current])
-    }
-    setPending([])
-    setTextOnly('')
+  function flash(message: string) {
+    setToast(message)
+    window.setTimeout(() => setToast(null), 2200)
   }
 
   async function copySummary() {
     const lines = psaExportLines(queue)
     await navigator.clipboard.writeText(lines.join('\n'))
-    setToast(`Copied ${lines.length} PSA item ${lines.length === 1 ? 'entry' : 'entries'}.`)
+    flash(`Copied ${lines.length} PSA ${lines.length === 1 ? 'entry' : 'entries'}`)
   }
 
-  function exportCsv() {
-    downloadText('slaborraw-queue.csv', queueToCsv(queue, settings), 'text/csv')
-  }
-
-  const banner = useMemo(() => {
-    if (!demoMode) return null
-    return 'EXAMPLE DATA — live Worker is unreachable or demo mode is on. These sample cards are not current market comps.'
-  }, [demoMode])
+  const pendingCount = useMemo(
+    () => queue.filter((card) => card.status === 'queued' || card.status === 'analyzing').length,
+    [queue],
+  )
 
   if (!unlocked) {
-    return (
-      <PasscodeScreen
-        busy={authBusy}
-        error={authError}
-        demoHint={demoQuery}
-        onSubmit={(value) => void handleUnlock(value)}
-        onDemo={enterDemo}
-      />
-    )
+    return <PasscodeScreen busy={authBusy} error={authError} onSubmit={(value) => void handleUnlock(value)} onDemo={enterDemo} />
   }
 
   return (
-    <div className="mx-auto min-h-dvh max-w-6xl px-4 py-5 sm:px-6 sm:py-8">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-400">PSA grading ROI</p>
-          <h1 className="font-display text-4xl text-white sm:text-5xl">SlabOrRaw</h1>
-          <p className="mt-2 max-w-xl text-sm text-slate-400">
-            Identify the card, pull live Raw / PSA 9 / PSA 10 comps, and decide whether to submit or sell raw.
-            Recommendations use market data, fees, and ROI math only — never a guessed grade.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => void copySummary()}
-            className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-slate-950"
-          >
-            Summary Export
-          </button>
-          <button
-            type="button"
-            onClick={exportCsv}
-            className="rounded-xl border border-slate-600 px-3 py-2 text-sm font-semibold text-white"
-          >
-            CSV
+    <div className="mx-auto min-h-dvh max-w-lg pb-28">
+      <header className="glass sticky top-0 z-30 border-b border-white/5 px-4 pb-3 safe-top">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">SlabOrRaw</p>
+            <h1 className="text-xl font-semibold tracking-tight text-white">Snap desk</h1>
+          </div>
+          <button type="button" onClick={() => setSettingsOpen(true)} className="flex h-11 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 text-sm text-white">
+            <Settings2 size={16} />
+            ${settings.gradingFee}
           </button>
         </div>
       </header>
 
-      {banner ? (
-        <div className="mb-4 rounded-2xl bg-amber-500/15 px-4 py-3 text-sm text-amber-100 ring-1 ring-amber-400/30">
-          {banner}
+      <main className="px-4 pt-4">
+        {demoMode ? (
+          <p className="mb-3 rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">EXAMPLE DATA — sample cards, not live comps.</p>
+        ) : null}
+
+        <section className="rounded-[28px] border border-white/8 bg-[#1e293b] p-4">
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="flex h-28 w-full flex-col items-center justify-center rounded-[24px] bg-emerald-400 text-slate-950"
+          >
+            <Camera size={28} />
+            <span className="mt-1 text-base font-semibold">Snap card</span>
+          </button>
+          <div className="mt-3 flex items-center justify-between text-sm text-slate-300">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={frontBack} onChange={(event) => setFrontBack(event.target.checked)} className="size-4 accent-emerald-400" />
+              Front + back
+            </label>
+            <span>{pendingCount ? `${pendingCount} researching` : 'Ready'}</span>
+          </div>
+          <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files); event.target.value = '' }} />
+          <input ref={backRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { void handleFiles(event.target.files, true); event.target.value = '' }} />
+        </section>
+
+        <div className="mt-4 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-white">Queue</h2>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setTableView((value) => !value)} className="rounded-full border border-white/10 p-2 text-slate-200">
+              {tableView ? <LayoutGrid size={16} /> : <Rows3 size={16} />}
+            </button>
+            <button type="button" onClick={() => void copySummary()} className="rounded-full bg-white px-3 py-2 text-xs font-semibold text-slate-950">Export</button>
+            <button type="button" onClick={() => downloadText('slaborraw-queue.csv', queueToCsv(queue, settings), 'text/csv')} className="rounded-full border border-white/10 p-2 text-slate-200">
+              <Download size={16} />
+            </button>
+          </div>
         </div>
-      ) : null}
 
-      <SettingsBar settings={settings} onChange={setSettings} />
+        <div className="mt-3 space-y-3">
+          {tableView ? <CompactTable queue={queue} settings={settings} onOpen={setSelectedId} /> : null}
+          {!tableView && queue.map((card) => <CardTile key={card.id} card={card} settings={settings} onOpen={() => setSelectedId(card.id)} />)}
+          {!queue.length ? <p className="py-10 text-center text-sm text-slate-500">Snap a card to start the queue.</p> : null}
+        </div>
+      </main>
 
-      <div className="mt-4">
-        <UploadZone
-          pairFrontBack={pairFrontBack}
-          onPairFrontBack={setPairFrontBack}
-          pending={pending}
-          onPending={setPending}
-          textOnly={textOnly}
-          onTextOnly={setTextOnly}
-          onQueue={queueCards}
-          busy={analyzing}
-        />
-      </div>
+      <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-4 pt-3 safe-bottom">
+        <div className="mx-auto flex max-w-lg items-center gap-2">
+          <button type="button" onClick={() => fileRef.current?.click()} className="h-14 flex-1 rounded-2xl bg-emerald-400 text-sm font-semibold text-slate-950">
+            Snap
+          </button>
+          {addBackId ? (
+            <button type="button" onClick={() => backRef.current?.click()} className="h-14 rounded-2xl border border-white/10 px-4 text-sm font-semibold text-white">
+              Add back
+            </button>
+          ) : null}
+        </div>
+      </nav>
 
-      <div className="mt-5 mb-3 flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-white">Batch queue</h2>
-        <button
-          type="button"
-          onClick={() => setQueue([])}
-          className="text-xs font-medium text-slate-400 hover:text-white"
-        >
-          Clear queue
-        </button>
-      </div>
-      <QueueBoard queue={queue} settings={settings} onSelect={setSelectedId} />
+      {toast ? <div className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-sm font-medium text-slate-950">{toast}</div> : null}
 
-      <p className="mt-6 text-center text-xs text-slate-500">
-        Personal side project. Not affiliated with PSA, Topps, Panini, or The Pokémon Company. Default fees:{' '}
-        ${DEFAULT_SETTINGS.gradingFee} grading + ${DEFAULT_SETTINGS.shippingBuffer} shipping.
-      </p>
-
-      {selected ? (
-        <CardDetail
+      <Suspense fallback={null}>
+        <DetailSheet
           card={selected}
           settings={settings}
           onClose={() => setSelectedId(null)}
-          onOverride={(value) =>
-            setQueue((current) => current.map((card) => (card.id === selected.id ? { ...card, textOverride: value } : card)))
-          }
-          onReanalyze={() =>
-            setQueue((current) =>
-              current.map((card) =>
-                card.id === selected.id ? { ...card, status: 'queued', error: null, example: false } : card,
-              ),
-            )
-          }
+          onNote={(value) => selected && patch(selected.id, { textOverride: value })}
         />
-      ) : null}
-
-      {toast ? (
-        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-900 shadow-lg">
-          {toast}
-          <button type="button" className="ml-3 text-slate-500" onClick={() => setToast(null)}>
-            OK
-          </button>
-        </div>
-      ) : null}
+        <SettingsSheet open={settingsOpen} settings={settings} onClose={() => setSettingsOpen(false)} onChange={setSettings} />
+      </Suspense>
     </div>
   )
 }
 
-function newCard(input: { images: string[]; textOverride: string; textOnly: string }): QueueCard {
+function CompactTable({ queue, settings, onOpen }: { queue: QueueCard[]; settings: RoiSettings; onOpen: (id: string) => void }) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/8">
+      {queue.map((card) => {
+        const roi = card.analysis ? computeRoi(card.analysis, settings) : null
+        const verdict = card.analysis && roi ? computeVerdict(card.analysis, roi) : null
+        return (
+          <button key={card.id} type="button" onClick={() => onOpen(card.id)} className="flex w-full items-center justify-between border-b border-white/5 px-3 py-3 text-left text-sm last:border-0">
+            <span className="truncate text-white">{card.analysis?.identification.playerOrPokemon || card.previewName || 'Card'}</span>
+            <span className="text-slate-300">{verdict?.label || card.stageLabel || card.status}</span>
+            <span className="tabular-nums text-emerald-300">{formatMoney(roi?.netPsa10)}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function newCard(image: string, awaitingBack: boolean): QueueCard {
   return {
     id: crypto.randomUUID(),
-    status: 'queued',
+    status: awaitingBack ? 'queued' : 'queued',
     error: null,
-    images: input.images,
-    textOverride: input.textOverride,
-    textOnly: input.textOnly,
+    images: [image],
+    textOverride: '',
+    textOnly: '',
     analysis: null,
     example: false,
     createdAt: Date.now(),
+    stage: null,
+    stageLabel: awaitingBack ? 'Need back' : 'Queued',
+    previewName: null,
+    previewIdentification: null,
+    previewComps: null,
+    awaitingBack,
+  }
+}
+
+async function persist(queue: QueueCard[]) {
+  const stored: StoredCard[] = []
+  for (const card of queue) {
+    const imageIds: string[] = []
+    for (const [index, src] of card.images.entries()) {
+      const id = `${card.id}-${index}`
+      if (src.startsWith('blob:')) {
+        const blob = await (await fetch(src)).blob()
+        await saveImage(id, blob)
+      }
+      imageIds.push(id)
+    }
+    const { images: _images, ...rest } = card
+    stored.push({ ...rest, imageIds, status: card.status === 'analyzing' ? 'queued' : card.status })
+  }
+  await saveCards(stored)
+}
+
+async function restoreQueue(): Promise<QueueCard[]> {
+  try {
+    const stored = await loadCards()
+    const cards: QueueCard[] = []
+    for (const item of stored) {
+      const images: string[] = []
+      for (const id of item.imageIds) {
+        const blob = await loadImage(id)
+        if (blob) images.push(URL.createObjectURL(blob))
+      }
+      const { imageIds: _imageIds, ...rest } = item
+      cards.push({
+        ...rest,
+        images,
+        status: rest.status === 'analyzing' ? 'queued' : rest.status,
+        stage: rest.stage ?? null,
+        stageLabel: rest.stageLabel ?? null,
+        previewName: rest.previewName ?? null,
+        previewIdentification: rest.previewIdentification ?? null,
+        previewComps: rest.previewComps ?? null,
+        awaitingBack: rest.awaitingBack ?? false,
+      })
+    }
+    return cards
+  } catch {
+    return []
   }
 }

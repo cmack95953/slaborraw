@@ -1,14 +1,14 @@
 import type { VerdictKind } from '../types'
 
 const STYLES: Record<VerdictKind, string> = {
-  GRADE: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/40',
-  BORDERLINE: 'bg-amber-500/15 text-amber-300 ring-amber-400/40',
-  SELL_RAW: 'bg-rose-500/15 text-rose-300 ring-rose-400/40',
+  GRADE: 'bg-emerald-400/15 text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.35)]',
+  BORDERLINE: 'bg-amber-400/15 text-amber-300 shadow-[0_0_18px_rgba(245,158,11,0.28)]',
+  SELL_RAW: 'bg-rose-400/15 text-rose-300 shadow-[0_0_18px_rgba(244,63,94,0.28)]',
 }
 
 export function VerdictBadge({ kind, label }: { kind: VerdictKind; label: string }) {
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide ring-1 ${STYLES[kind]}`}>
+    <span className={`inline-flex max-w-[46%] items-center rounded-full px-2 py-1 text-[10px] font-semibold leading-tight ${STYLES[kind]}`}>
       {label}
     </span>
   )

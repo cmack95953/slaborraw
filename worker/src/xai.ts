@@ -1,14 +1,12 @@
-import { ANALYSIS_JSON_SCHEMA, cardAnalysisSchema, type CardAnalysis } from './schema'
-import { repairPrompt, SYSTEM_PROMPT, userPrompt } from './prompt'
-
 const XAI_RESPONSES_URL = 'https://api.grok.com/v1/responses'
 
-interface AnalyzeInput {
+export interface XaiCall {
   apiKey: string
   model: string
-  images: string[]
-  textOverride?: string
-  textOnly?: string
+  system: string
+  text: string
+  images?: string[]
+  search?: boolean
 }
 
 interface XaiResponse {
@@ -20,69 +18,33 @@ interface XaiResponse {
   citations?: Array<string | { url?: string }>
 }
 
-export async function analyzeWithGrok(input: AnalyzeInput): Promise<CardAnalysis> {
-  const first = await callResponses(input, [
-    { role: 'system', content: SYSTEM_PROMPT },
-    {
-      role: 'user',
-      content: [
-        { type: 'input_text', text: userPrompt({ ...input, imageCount: input.images.length }) },
-        ...input.images.map((image) => ({
-          type: 'input_image',
-          image_url: image,
-          detail: 'high',
-        })),
-      ],
-    },
-  ])
-
-  const parsed = parseAnalysis(first.text)
-  if (parsed.success) {
-    return mergeCitations(parsed.data, first.citations)
+export async function callGrok(call: XaiCall): Promise<{ text: string; citations: string[]; ms: number }> {
+  const started = Date.now()
+  const content: unknown[] = [{ type: 'input_text', text: call.text }]
+  for (const image of call.images ?? []) {
+    content.push({ type: 'input_image', image_url: image, detail: 'low' })
   }
 
-  const repaired = await callResponses(input, [
-    { role: 'system', content: SYSTEM_PROMPT },
-    { role: 'user', content: repairPrompt(first.text, parsed.error) },
-  ])
-  const second = parseAnalysis(repaired.text)
-  if (!second.success) {
-    throw new Error(`Model JSON failed validation after repair: ${second.error}`)
-  }
-  return mergeCitations(second.data, [...first.citations, ...repaired.citations])
-}
-
-async function callResponses(
-  input: AnalyzeInput,
-  messages: unknown[],
-): Promise<{ text: string; citations: string[] }> {
-  const body = {
-    model: input.model,
+  const body: Record<string, unknown> = {
+    model: call.model,
     store: false,
-    input: messages,
-    tools: [
-      {
-        type: 'web_search',
-        enable_image_understanding: true,
-      },
+    input: [
+      { role: 'system', content: call.system },
+      { role: 'user', content },
     ],
-    text: {
-      format: {
-        type: 'json_schema',
-        name: 'card_analysis',
-        schema: ANALYSIS_JSON_SCHEMA,
-        strict: true,
-      },
-    },
+  }
+  if (call.search) {
+    body.tools = [{ type: 'web_search' }]
   }
 
-  let response = await postXai(input.apiKey, body)
-  if (!response.ok && response.status === 400) {
-    // Some model/tool combinations reject json_schema together with server-side tools.
-    const fallback = { ...body }
-    delete (fallback as { text?: unknown }).text
-    response = await postXai(input.apiKey, fallback)
-  }
+  const response = await fetch(XAI_RESPONSES_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${call.apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  })
 
   const payload = (await response.json()) as XaiResponse & { error?: { message?: string } | string }
   if (!response.ok) {
@@ -96,18 +58,19 @@ async function callResponses(
   return {
     text: extractText(payload),
     citations: extractCitations(payload),
+    ms: Date.now() - started,
   }
 }
 
-async function postXai(apiKey: string, body: unknown): Promise<Response> {
-  return fetch(XAI_RESPONSES_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  })
+export function extractJson(text: string): string | null {
+  const trimmed = text.trim()
+  if (trimmed.startsWith('{')) return trimmed
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
+  if (fenced?.[1]) return fenced[1].trim()
+  const start = trimmed.indexOf('{')
+  const end = trimmed.lastIndexOf('}')
+  if (start >= 0 && end > start) return trimmed.slice(start, end + 1)
+  return null
 }
 
 function extractText(payload: XaiResponse): string {
@@ -135,40 +98,4 @@ function extractCitations(payload: XaiResponse): string[] {
     }
   }
   return [...urls]
-}
-
-function parseAnalysis(text: string): { success: true; data: CardAnalysis } | { success: false; error: string } {
-  const jsonText = extractJson(text)
-  if (!jsonText) return { success: false, error: 'No JSON object found in model output' }
-  try {
-    const parsed = cardAnalysisSchema.safeParse(JSON.parse(jsonText))
-    if (!parsed.success) {
-      return { success: false, error: parsed.error.issues.map((issue) => issue.message).join('; ') }
-    }
-    return { success: true, data: parsed.data }
-  } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'JSON parse failed' }
-  }
-}
-
-function extractJson(text: string): string | null {
-  const trimmed = text.trim()
-  if (trimmed.startsWith('{')) return trimmed
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
-  if (fenced?.[1]) return fenced[1].trim()
-  const start = trimmed.indexOf('{')
-  const end = trimmed.lastIndexOf('}')
-  if (start >= 0 && end > start) return trimmed.slice(start, end + 1)
-  return null
-}
-
-function mergeCitations(analysis: CardAnalysis, citations: string[]): CardAnalysis {
-  const urls = [...new Set([...analysis.comps.sourceUrls, ...citations])].filter((url) => url.startsWith('http'))
-  return {
-    ...analysis,
-    comps: {
-      ...analysis.comps,
-      sourceUrls: urls,
-    },
-  }
 }

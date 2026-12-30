@@ -11,7 +11,7 @@ Until the Worker is deployed, open [https://cmack95953.github.io/slaborraw/?demo
 ## Architecture
 
 - **Frontend:** Vite + React + TypeScript + Tailwind, deployed to GitHub Pages at `/slaborraw/`.
-- **Backend:** Cloudflare Worker `slaborraw-api` in `/worker`. It holds secrets and calls the xAI Responses API with **grok-4.7** (vision + `web_search`). The model id is the `MODEL` var in `worker/wrangler.toml`.
+- **Backend:** Cloudflare Worker `slaborraw-api` in `/worker`. It holds secrets and calls the xAI Responses API. Identify uses `IDENTIFY_MODEL` (default `grok-4.20-0309-non-reasoning`). Checklist and comps run in parallel on `RESEARCH_MODEL`. The Worker streams NDJSON stages back to the phone.
 - **Passcode gate:** the UI sends `X-App-Passcode`. The Worker returns 401 for a wrong passcode. A correct passcode is remembered on the device for 30 days.
 
 The Worker never uses static price knowledge. Every analysis asks Grok to search live sources (eBay sold listings, 130point, PriceCharting, PSA Auction Prices, and current checklists).
@@ -73,34 +73,18 @@ npx wrangler secret put APP_PASSCODE
 npx wrangler deploy
 ```
 
-`wrangler.toml` already sets:
+`wrangler.toml` sets:
 
 ```toml
 [vars]
-MODEL = "grok-4.7"
+IDENTIFY_MODEL = "grok-4.20-0309-non-reasoning"
+RESEARCH_MODEL = "grok-4.20-0309-non-reasoning"
+MODEL = "grok-4.20-0309-non-reasoning"
 ```
 
-Change `MODEL` if you need a different vision + tools model. grok-4.7 is the default because it accepts image input and the Responses API `web_search` tool.
+The Worker first identifies the card with a vision call and no web search, then runs checklist verification, raw comps, and PSA 9/10 comps in parallel. It streams stages as NDJSON. Do not add a `[limits] cpu_ms` block on the Cloudflare free plan.
 
-The Worker calls:
-
-```
-POST https://api.grok.com/v1/responses
-Authorization: Bearer $XAI_API_KEY
-
-{
-  "model": "grok-4.7",
-  "input": [
-    { "role": "system", "content": "..." },
-    { "role": "user", "content": [
-      { "type": "input_text", "text": "..." },
-      { "type": "input_image", "image_url": "data:image/jpeg;base64,...", "detail": "high" }
-    ]}
-  ],
-  "tools": [{ "type": "web_search", "enable_image_understanding": true }],
-  "text": { "format": { "type": "json_schema", "name": "card_analysis", "schema": { ... }, "strict": true } }
-}
-```
+After pulling this redesign, redeploy the Worker. The live site will keep using the old single-call pipeline until you do.
 
 CORS is limited to `https://cmack95953.github.io` and localhost. Uploads are size-limited; the browser compresses photos to about 1600px JPEG first.
 
