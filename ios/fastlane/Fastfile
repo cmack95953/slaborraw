@@ -29,6 +29,7 @@ platform :ios do
   desc "Confirm the App Store Connect app record exists. The API cannot create apps."
   lane :ensure_app do
     assert_api_key!
+    load_api_key
     require_app_record!
   end
 
