@@ -24,6 +24,10 @@ const base: CardIdentification = {
   isRookie: false,
   confidence: 'high',
   alternatives: [],
+  slabbed: false,
+  grader: null,
+  grade: null,
+  certNumber: null,
 }
 
 describe('normalizeYear', () => {
@@ -99,6 +103,10 @@ describe('Pokemon formatting', () => {
       isRookie: false,
       confidence: 'high',
       alternatives: [],
+  slabbed: false,
+  grader: null,
+  grade: null,
+  certNumber: null,
     }
     expect(formatPsaEntryString(card)).toBe(
       '2023 Pokemon Obsidian Flames #223/197 Charizard ex Special Illustration Rare Japanese',

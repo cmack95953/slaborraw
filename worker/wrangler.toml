@@ -27,6 +27,9 @@ head_sampling_rate = 0.05
 #   npx wrangler secret put APP_PASSCODE
 # Free plan: do not set [limits] cpu_ms.
 
+[triggers]
+crons = ["0 * * * *"]
+
 [[kv_namespaces]]
 binding = "SLABORRAW_KV"
 id = "150f2deaa2cd4fadae4c391e401e00be"

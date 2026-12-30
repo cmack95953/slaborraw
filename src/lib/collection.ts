@@ -1,0 +1,58 @@
+import type { HoldingKind, QueueCard } from '../types'
+
+export function cardCollectionKey(card: QueueCard): string | null {
+  const id = card.analysis?.identification
+  if (!id) return null
+  return [id.year, id.setName, id.cardNumber, id.playerOrPokemon, id.officialParallel, id.printRun, id.language]
+    .map((part) => (part ?? '').trim().toLowerCase())
+    .join('|')
+}
+
+export function heldGradeLabel(card: QueueCard): string {
+  if (card.holdingKind === 'other') return card.holdingLabel || 'Other graded'
+  if (card.holdingKind === 'psa10') return 'PSA 10'
+  if (card.holdingKind === 'psa9') return 'PSA 9'
+  if (card.holdingKind === 'psa8') return 'PSA 8'
+  return 'Raw'
+}
+
+export function priceForHolding(card: QueueCard): number | null {
+  if (card.heldPrice != null) return card.heldPrice
+  const comps = card.analysis?.comps
+  if (!comps) return null
+  if (card.holdingKind === 'psa10') return comps.psa10.average
+  if (card.holdingKind === 'psa9') return comps.psa9.average
+  if (card.holdingKind === 'raw') return comps.raw.average
+  if (card.holdingKind === 'psa8' || card.holdingKind === 'other') return card.heldPrice
+  return null
+}
+
+export function holdingFromIdentification(card: QueueCard): { holdingKind: QueueCard['holdingKind']; holdingLabel: string } {
+  const id = card.analysis?.identification
+  if (!id?.slabbed) return { holdingKind: 'raw', holdingLabel: '' }
+  const grade = (id.grade ?? '').replace(/[^0-9.]/g, '')
+  if (id.grader === 'PSA' && grade === '10') return { holdingKind: 'psa10', holdingLabel: 'PSA 10' }
+  if (id.grader === 'PSA' && grade === '9') return { holdingKind: 'psa9', holdingLabel: 'PSA 9' }
+  if (id.grader === 'PSA' && grade === '8') return { holdingKind: 'psa8', holdingLabel: 'PSA 8' }
+  const grader = id.grader && id.grader !== 'other' ? id.grader : 'Graded'
+  return { holdingKind: 'other', holdingLabel: `${grader} ${id.grade ?? ''}`.trim() }
+}
+
+export function withCollectionDefaults(card: QueueCard): QueueCard {
+  const detected = card.holdingKind ? { holdingKind: card.holdingKind, holdingLabel: card.holdingLabel ?? '' } : holdingFromIdentification(card)
+  return {
+    ...card,
+    holdingKind: detected.holdingKind,
+    holdingLabel: detected.holdingLabel,
+    quantity: card.quantity ?? 1,
+    heldPrice: card.heldPrice ?? priceForHolding({ ...card, holdingKind: detected.holdingKind, heldPrice: null } as QueueCard),
+    priceUpdatedAt: card.priceUpdatedAt ?? card.createdAt ?? null,
+    pricePoints: card.pricePoints ?? [],
+    needsPriceRefresh: card.needsPriceRefresh ?? false,
+    collectionKey: card.collectionKey ?? cardCollectionKey(card),
+  }
+}
+
+export function holdingFromChoice(kind: HoldingKind, label: string): { holdingKind: HoldingKind; holdingLabel: string } {
+  return { holdingKind: kind, holdingLabel: kind === 'other' ? label.trim() : '' }
+}

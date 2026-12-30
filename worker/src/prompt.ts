@@ -15,12 +15,17 @@ Return JSON only:
   "rarityArtType": null,
   "isRookie": true,
   "confidence": "medium",
-  "alternatives": []
+  "alternatives": [],
+  "slabbed": false,
+  "grader": null,
+  "grade": null,
+  "certNumber": null
 }
 
 sportOrCategory must be one of Baseball, Football, Basketball, Hockey, Soccer, Pokemon, Other.
 Use the printed set and parallel names when visible. If a serial is visible, printRun is the denominator only, like "/25", never "01/25".
-Pokemon: include card number like "223/197", rarity/art type, and language.`
+Pokemon: include card number like "223/197", rarity/art type, and language.
+If the photo shows a graded slab, read the label only: slabbed true, grader PSA/BGS/SGC/CGC/TAG/other, grade normalized to the number such as "10" or "9.5", and certNumber if legible. Do not guess a grade for a raw card. Raw cards stay slabbed false with grader, grade, and certNumber null.`
 
 export const CHECKLIST_PROMPT = `Verify this trading card against a live official checklist. Use web search. Prefer Topps, Panini, Bowman, Upper Deck, Beckett, Cardboard Connection, Checklist Insider, TCDB, PSA catalog, Bulbapedia, pokemon.com, or Serebii.
 

@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Camera, Download, History, LayoutGrid, Rows3, ScanLine, Settings2 } from 'lucide-react'
+import { Camera, Download, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
 import { CardTile } from './components/CardTile'
-import { HistoryPanel } from './components/HistoryPanel'
+import { CollectionPanel } from './components/CollectionPanel'
+import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
-import { ANALYZE_CONCURRENCY } from './config'
+import { ANALYZE_CONCURRENCY, API_URL } from './config'
 import { analyzeCard, isDemoQuery, verifyPasscode } from './lib/api'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
@@ -32,7 +33,7 @@ export default function App() {
   const [settings, setSettings] = useState<RoiSettings>(() => loadSettings())
   const [queue, setQueue] = useState<QueueCard[]>([])
   const [history, setHistory] = useState<QueueCard[]>([])
-  const [tab, setTab] = useState<'snap' | 'queue' | 'history'>('snap')
+  const [tab, setTab] = useState<'snap' | 'queue' | 'collection'>('snap')
   const [syncKey, setSyncKey] = useState(() => ensureSyncKey())
   const [priceTarget, setPriceTarget] = useState<{ cardId: string; grade: SaleGrade } | null>(null)
   const [ready, setReady] = useState(false)
@@ -65,7 +66,7 @@ export default function App() {
         setDemoMode(true)
         const demo = demoQueue()
         setQueue(demo)
-        setHistory(demo.filter((card) => card.analysis))
+        setHistory(demo.filter((card) => card.analysis).map(withCollectionDefaults))
       }
       void bootHistory(cards)
       setReady(true)
@@ -213,7 +214,7 @@ export default function App() {
     setUnlocked(true)
     const demo = demoQueue()
     setQueue(demo)
-    setHistory(demo.filter((card) => card.analysis))
+    setHistory(demo.filter((card) => card.analysis).map(withCollectionDefaults))
   }
 
   async function bootHistory(queueCards: QueueCard[]) {
@@ -223,7 +224,7 @@ export default function App() {
       .map((card) => ({ id: card.id, updatedAt: card.createdAt, deleted: false, card }))
     const mergedLocal = mergeHistory(local, migrated)
     await putHistoryMany(mergedLocal).catch(() => undefined)
-    setHistory(mergedLocal.filter((record) => !record.deleted).map((record) => record.card))
+    setHistory(mergedLocal.filter((record) => !record.deleted).map((record) => withCollectionDefaults(record.card)))
 
     if (!passcode || demoMode) return
     try {
@@ -236,7 +237,7 @@ export default function App() {
         }
       }
       await putHistoryMany(merged)
-      setHistory(merged.filter((record) => !record.deleted).map((record) => record.card))
+      setHistory(merged.filter((record) => !record.deleted).map((record) => withCollectionDefaults(record.card)))
       const remoteById = new Map(remote.map((record) => [record.id, record]))
       for (const record of mergedLocal) {
         if (record.card.example || record.deleted) continue
@@ -249,10 +250,41 @@ export default function App() {
   }
 
   async function rememberHistory(card: QueueCard) {
-    const record: HistoryRecord = { id: card.id, updatedAt: Date.now(), deleted: false, card }
-    setHistory((current) => [card, ...current.filter((item) => item.id !== card.id)])
+    const prepared = withCollectionDefaults({
+      ...card,
+      ...holdingFromIdentification(card),
+      heldPrice: null,
+      priceUpdatedAt: Date.now(),
+      collectionKey: cardCollectionKey(card),
+    })
+    const existing = history.find((item) => item.collectionKey && item.collectionKey === prepared.collectionKey)
+    const next = existing
+      ? { ...existing, quantity: existing.quantity + 1, priceUpdatedAt: Date.now() }
+      : prepared
+    const record: HistoryRecord = { id: next.id, updatedAt: Date.now(), deleted: false, card: next }
+    setHistory((current) => [next, ...current.filter((item) => item.id !== next.id)])
     await putHistory(record).catch(() => undefined)
     void uploadHistory(record)
+    if (next.holdingKind !== 'raw' && passcode) void refreshHeldPrice(next.id)
+  }
+
+  async function refreshHeldPrice(id: string) {
+    if (!passcode) return
+    try {
+      await fetch(`${API_URL}/history/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-App-Passcode': passcode, 'X-Sync-Key': syncKey },
+        body: JSON.stringify({ id }),
+      })
+      const remote = await pullHistory(passcode, syncKey)
+      const match = remote.find((record) => record.id === id)
+      if (match) {
+        const card = withCollectionDefaults(match.card)
+        setHistory((current) => current.map((item) => (item.id === id ? { ...item, ...card, images: item.images } : item)))
+      }
+    } catch {
+      // Price refresh is best-effort; the daily cron will retry.
+    }
   }
 
   async function uploadHistory(record: HistoryRecord) {
@@ -323,16 +355,14 @@ export default function App() {
           <p className="mb-3 rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">EXAMPLE DATA — sample cards, not live comps.</p>
         ) : null}
 
-        {tab === 'history' ? (
-          <HistoryPanel
+        {tab === 'collection' ? (
+          <CollectionPanel
             cards={history}
-            settings={settings}
             onOpen={setSelectedId}
-            onDelete={(id) => void removeHistory(id)}
             onExport={() => {
               void navigator.clipboard.writeText(psaExportLines(history).join('\n'))
-              downloadText('slaborraw-history.csv', queueToCsv(history, settings), 'text/csv')
-              flash('History exported')
+              downloadText('slaborraw-collection.csv', queueToCsv(history, settings), 'text/csv')
+              flash('Collection exported')
             }}
           />
         ) : null}
@@ -359,7 +389,7 @@ export default function App() {
         </section>
         ) : null}
 
-        {tab !== 'history' ? (
+        {tab !== 'collection' ? (
         <>
         <div className="mt-4 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Queue</h2>
@@ -396,7 +426,7 @@ export default function App() {
         <div className="mx-auto grid max-w-lg grid-cols-3 gap-2">
           <TabButton active={tab === 'snap'} label="Snap" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
           <TabButton active={tab === 'queue'} label="Queue" icon={<Rows3 size={16} />} onClick={() => setTab('queue')} />
-          <TabButton active={tab === 'history'} label="History" icon={<History size={16} />} onClick={() => setTab('history')} />
+          <TabButton active={tab === 'collection'} label="Collection" icon={<Library size={16} />} onClick={() => setTab('collection')} />
         </div>
         {tab === 'snap' ? (
           <div className="mx-auto mt-2 flex max-w-lg items-center gap-2">
@@ -421,6 +451,14 @@ export default function App() {
           onClose={() => setSelectedId(null)}
           onNote={(value) => selected && patch(selected.id, { textOverride: value })}
           onPrice={(grade) => selected && setPriceTarget({ cardId: selected.id, grade })}
+          onHolding={(kind, label) => {
+            if (!selected) return
+            const next = { ...selected, holdingKind: kind, holdingLabel: label, needsPriceRefresh: true, heldPrice: null, priceUpdatedAt: Date.now() }
+            setHistory((current) => current.map((card) => (card.id === selected.id ? next : card)))
+            void putHistory({ id: next.id, updatedAt: Date.now(), deleted: false, card: next })
+            void refreshHeldPrice(next.id)
+          }}
+          onRemove={() => selected && void removeHistory(selected.id)}
         />
         <PriceSheet
           card={priceIdentity}
@@ -492,6 +530,14 @@ function newCard(image: string, awaitingBack: boolean): QueueCard {
     previewIdentification: null,
     previewComps: null,
     awaitingBack,
+    holdingKind: 'raw',
+    holdingLabel: '',
+    quantity: 1,
+    heldPrice: null,
+    priceUpdatedAt: null,
+    pricePoints: [],
+    needsPriceRefresh: false,
+    collectionKey: null,
   }
 }
 

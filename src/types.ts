@@ -34,6 +34,10 @@ export interface CardIdentification {
   isRookie: boolean
   confidence: Confidence
   alternatives: string[]
+  slabbed: boolean
+  grader: 'PSA' | 'BGS' | 'SGC' | 'CGC' | 'TAG' | 'other' | null
+  grade: string | null
+  certNumber: string | null
 }
 
 export interface PsaManualFields {
@@ -87,6 +91,13 @@ export interface VerdictResult {
   reason: string
 }
 
+export type HoldingKind = 'raw' | 'psa10' | 'psa9' | 'psa8' | 'other'
+
+export interface PricePoint {
+  day: string
+  value: number
+}
+
 export interface QueueCard {
   id: string
   status: CardStatus
@@ -103,6 +114,14 @@ export interface QueueCard {
   previewIdentification: CardIdentification | null
   previewComps: Partial<CardAnalysis['comps']> | null
   awaitingBack: boolean
+  holdingKind: HoldingKind
+  holdingLabel: string
+  quantity: number
+  heldPrice: number | null
+  priceUpdatedAt: number | null
+  pricePoints: PricePoint[]
+  needsPriceRefresh: boolean
+  collectionKey: string | null
 }
 
 export interface AnalyzeRequest {

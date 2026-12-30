@@ -26,6 +26,10 @@ export const DEMO_ANALYSES: CardAnalysis[] = [
       isRookie: true,
       confidence: 'high',
       alternatives: [],
+      slabbed: false,
+      grader: null,
+      grade: null,
+      certNumber: null,
     },
     comps: {
       raw: {
@@ -73,6 +77,10 @@ export const DEMO_ANALYSES: CardAnalysis[] = [
       isRookie: false,
       confidence: 'high',
       alternatives: [],
+      slabbed: false,
+      grader: null,
+      grade: null,
+      certNumber: null,
     },
     comps: {
       raw: {
@@ -120,6 +128,10 @@ export const DEMO_ANALYSES: CardAnalysis[] = [
       isRookie: false,
       confidence: 'medium',
       alternatives: ['2023 Panini Prizm Gerrit Cole Base'],
+      slabbed: false,
+      grader: null,
+      grade: null,
+      certNumber: null,
     },
     comps: {
       raw: {
@@ -178,6 +190,14 @@ function blankCard(partial: Partial<QueueCard> & Pick<QueueCard, 'id' | 'status'
     previewIdentification: null,
     previewComps: null,
     awaitingBack: false,
+    holdingKind: 'raw',
+    holdingLabel: '',
+    quantity: 1,
+    heldPrice: null,
+    priceUpdatedAt: null,
+    pricePoints: [],
+    needsPriceRefresh: false,
+    collectionKey: null,
     ...partial,
   }
 }

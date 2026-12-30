@@ -17,6 +17,10 @@ const card: CardIdentification = {
   isRookie: false,
   confidence: 'high',
   alternatives: [],
+  slabbed: false,
+  grader: null,
+  grade: null,
+  certNumber: null,
 }
 
 describe('sale search links', () => {

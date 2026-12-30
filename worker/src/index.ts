@@ -2,6 +2,7 @@ import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './s
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
 import { runPipeline, type PipelineEvent } from './pipeline'
 import { handleHistory } from './history'
+import { refreshCollectionPrices, refreshStoredCard } from './refresh'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -21,6 +22,10 @@ interface Env {
 const hits = new Map<string, number[]>()
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(refreshCollectionPrices(env))
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const origin = request.headers.get('Origin')
     const cors = corsHeaders(origin, env)
@@ -34,6 +39,15 @@ export default {
     if (url.pathname.startsWith('/history')) {
       const auth = await authorize(request, env)
       if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      if (url.pathname === '/history/refresh' && request.method === 'POST') {
+        const syncKey = request.headers.get('X-Sync-Key') || ''
+        const body = (await request.json().catch(() => null)) as { id?: string } | null
+        if (syncKey.length < 32 || !body?.id || !env.SLABORRAW_KV) return json({ error: 'Invalid refresh' }, 400, cors)
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(syncKey))
+        const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+        await refreshStoredCard(env, `h:${hash}:${body.id}`)
+        return json({ ok: true }, 200, cors)
+      }
       const historyResponse = await handleHistory(request, env, url, cors)
       if (historyResponse) return historyResponse
     }

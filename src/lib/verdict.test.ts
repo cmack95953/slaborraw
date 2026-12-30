@@ -20,6 +20,10 @@ function analysisWith(raw: number, psa9: number, psa10: number, notes: string[] 
       isRookie: true,
       confidence: 'high',
       alternatives: [],
+      slabbed: false,
+      grader: null,
+      grade: null,
+      certNumber: null,
     },
     psaEntryString: '',
     psaManual: {

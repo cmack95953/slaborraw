@@ -6,6 +6,7 @@ import {
   RAW_COMPS_JSON_SCHEMA,
   cardAnalysisSchema,
   priceCompSchema,
+  HELD_PRICE_JSON_SCHEMA,
   type CardAnalysis,
 } from './schema'
 import {
@@ -85,6 +86,33 @@ export async function runPipeline(
 
   const query = cardQuery(identified.card)
   emit({ type: 'stage', stage: 'checklist', label: 'Checking checklist' })
+
+  if (identified.card.slabbed) {
+    const heldLabel = heldGradeLabel(identified.card)
+    emit({ type: 'stage', stage: 'graded', label: `${heldLabel} comps` })
+    const [checklist, held] = await Promise.all([
+      verifyChecklist(input, identified.card, query),
+      fetchHeldPrice(input, query, heldLabel),
+    ])
+    timings.checklist = checklist.ms
+    timings.held = held.ms
+    emit({ type: 'partial', comps: heldPartial(identified.card, held.comp) })
+    emit({ type: 'stage', stage: 'calculating', label: 'Calculating' })
+    const identification = { ...checklist.card, slabbed: true, grader: identified.card.grader, grade: identified.card.grade, certNumber: identified.card.certNumber }
+    const analysis = baseAnalysis(identification, {
+      raw: UNAVAILABLE_COMP,
+      psa9: identified.card.grader === 'PSA' && identified.card.grade === '9' ? held.comp : UNAVAILABLE_COMP,
+      psa10: identified.card.grader === 'PSA' && identified.card.grade === '10' ? held.comp : UNAVAILABLE_COMP,
+      confidence: held.comp.average == null ? 'low' : 'medium',
+      sourceUrls: uniqueUrls([checklist.url, ...held.urls, ...checklist.citations, ...held.citations]),
+      marketNotes: uniqueNotes(['Already graded', ...checklist.notes, ...held.notes, held.unavailable ? `${heldLabel} comps unavailable` : '']),
+    })
+    const parsed = cardAnalysisSchema.safeParse(analysis)
+    if (!parsed.success) throw new Error('Merged analysis failed validation')
+    emit({ type: 'done', analysis: parsed.data, timings })
+    return parsed.data
+  }
+
   emit({ type: 'stage', stage: 'raw', label: 'Raw comps' })
   emit({ type: 'stage', stage: 'graded', label: 'PSA 9/10 comps' })
 
@@ -200,6 +228,62 @@ async function verifyChecklist(
       ms: 0,
       unavailable: true,
     }
+  }
+}
+
+export function heldGradeLabel(card: { slabbed?: boolean; grader?: string | null; grade?: string | null }): string {
+  if (!card.slabbed) return 'Raw'
+  const grader = card.grader && card.grader !== 'other' ? card.grader : 'Graded'
+  return `${grader} ${card.grade ?? ''}`.trim()
+}
+
+export async function fetchHeldPrice(input: Pick<PipelineInput, 'apiKey' | 'researchModel'>, query: string, gradeLabel: string) {
+  try {
+    const result = await callStructured({
+      apiKey: input.apiKey,
+      model: input.researchModel,
+      system: `Search live sold listings for this exact card in grade ${gradeLabel} only. Use eBay sold listings, 130point, PriceCharting, and Card Ladder if available. Never use memorized prices. Do not look up other grades. Return the average sold price for ${gradeLabel}.`,
+      text: `Find live ${gradeLabel} sold comps for: ${query} ${gradeLabel}`,
+      search: true,
+      format: { name: 'held_price', schema: HELD_PRICE_JSON_SCHEMA },
+      schema: rawResultSchema,
+    })
+    return {
+      comp: {
+        average: result.data.average,
+        saleCount: result.data.saleCount,
+        sourceTag: result.data.sourceTag,
+        estimationMethod: result.data.estimationMethod,
+      },
+      urls: result.data.sourceUrls,
+      notes: result.data.notes,
+      citations: result.citations,
+      ms: result.ms,
+      unavailable: false,
+    }
+  } catch {
+    return { comp: UNAVAILABLE_COMP, urls: [], notes: [], citations: [], ms: 0, unavailable: true }
+  }
+}
+
+function heldPartial(card: CardAnalysis['identification'], comp: CardAnalysis['comps']['raw']) {
+  if (card.grader === 'PSA' && card.grade === '10') return { psa10: comp }
+  if (card.grader === 'PSA' && card.grade === '9') return { psa9: comp }
+  return { raw: comp }
+}
+
+function baseAnalysis(identification: CardAnalysis['identification'], comps: CardAnalysis['comps']): CardAnalysis {
+  return {
+    identification,
+    psaEntryString: '',
+    psaManual: {
+      year: identification.year,
+      brandSet: identification.setName,
+      cardNumber: identification.cardNumber,
+      playerVariety: identification.playerOrPokemon,
+      serialNumberedTo: identification.printRun?.replace(/^\//, '') ?? '',
+    },
+    comps,
   }
 }
 

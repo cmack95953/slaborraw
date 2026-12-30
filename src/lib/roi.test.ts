@@ -18,6 +18,10 @@ const analysis: CardAnalysis = {
     isRookie: true,
     confidence: 'high',
     alternatives: [],
+    slabbed: false,
+    grader: null,
+    grade: null,
+    certNumber: null,
   },
   psaEntryString: '',
   psaManual: {

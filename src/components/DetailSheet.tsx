@@ -3,7 +3,8 @@ import { formatPsaEntryString, formatPsaManualFields } from '../lib/psaFormatter
 import { computeRoi, formatMoney } from '../lib/roi'
 import { verifyLinks, type SaleGrade } from '../lib/searchLinks'
 import { computeVerdict } from '../lib/verdict'
-import type { QueueCard, RoiSettings } from '../types'
+import { heldGradeLabel, priceForHolding } from '../lib/collection'
+import type { HoldingKind, QueueCard, RoiSettings } from '../types'
 import { PriceTile } from './PriceTile'
 import { Sheet } from './Sheet'
 import { VerdictBadge } from './VerdictBadge'
@@ -14,12 +15,16 @@ export function DetailSheet({
   onClose,
   onNote,
   onPrice,
+  onHolding,
+  onRemove,
 }: {
   card: QueueCard | null
   settings: RoiSettings
   onClose: () => void
   onNote: (value: string) => void
   onPrice?: (grade: SaleGrade) => void
+  onHolding?: (kind: HoldingKind, label: string) => void
+  onRemove?: () => void
 }) {
   const analysis = card?.analysis ?? null
   const roi = analysis ? computeRoi(analysis, settings) : null
@@ -35,7 +40,40 @@ export function DetailSheet({
           <img src={card.images[0]} alt="" className="h-52 w-[148px] rounded-2xl object-cover ring-1 ring-white/10" />
         </div>
       ) : null}
-      {verdict ? (
+      {card ? (
+        <div className="mb-3 rounded-2xl bg-[#0f172a] p-3">
+          <p className="text-xs text-slate-400">Holding as</p>
+          <select
+            value={card.holdingKind ?? 'raw'}
+            onChange={(event) => onHolding?.(event.target.value as HoldingKind, card.holdingLabel)}
+            className="mt-1 h-11 w-full rounded-xl border border-white/10 bg-[#1e293b] px-3 text-sm text-white"
+          >
+            <option value="raw">Raw</option>
+            <option value="psa10">PSA 10</option>
+            <option value="psa9">PSA 9</option>
+            <option value="psa8">PSA 8</option>
+            <option value="other">Other graded</option>
+          </select>
+          {card.holdingKind === 'other' ? (
+            <input
+              defaultValue={card.holdingLabel}
+              placeholder="BGS 9.5"
+              onBlur={(event) => onHolding?.('other', event.target.value)}
+              className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-[#1e293b] px-3 text-sm text-white"
+            />
+          ) : null}
+          <p className="mt-2 text-sm text-slate-300">
+            Collection value {formatMoney(priceForHolding(card))} · {heldGradeLabel(card)}
+            {card.quantity > 1 ? ` · qty ${card.quantity}` : ''}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Last updated {card.priceUpdatedAt ? new Date(card.priceUpdatedAt).toLocaleString() : 'not yet'}
+          </p>
+        </div>
+      ) : null}
+      {analysis?.identification.slabbed ? (
+        <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-200">Already graded. Collection value is the held grade price.</p>
+      ) : verdict ? (
         <div className="mb-3 space-y-2">
           <VerdictBadge kind={verdict.kind} label={verdict.label} />
           <p className="text-sm leading-5 text-slate-300">{verdict.reason}</p>
@@ -53,7 +91,7 @@ export function DetailSheet({
           <PriceTile large label="PSA 10" grade="psa10" value={analysis.comps.psa10.average} tag={analysis.comps.psa10.sourceTag} onOpen={onPrice} />
         </div>
       ) : null}
-      {roi ? (
+      {roi && !analysis?.identification.slabbed ? (
         <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
           <div className="rounded-2xl bg-[#0f172a] p-3">Net 10<div className="font-semibold text-white">{formatMoney(roi.netPsa10)}</div></div>
           <div className="rounded-2xl bg-[#0f172a] p-3">Net 9<div className="font-semibold text-white">{formatMoney(roi.netPsa9)}</div></div>
@@ -82,6 +120,11 @@ export function DetailSheet({
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-300">
           {analysis.comps.marketNotes.map((note) => <li key={note}>{note}</li>)}
         </ul>
+      ) : null}
+      {onRemove ? (
+        <button type="button" onClick={onRemove} className="mt-4 h-12 w-full rounded-2xl bg-rose-500/15 text-sm font-semibold text-rose-200">
+          Remove from collection
+        </button>
       ) : null}
       {card ? (
         <label className="mt-4 block text-sm text-slate-300">

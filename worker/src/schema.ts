@@ -35,6 +35,10 @@ export const cardAnalysisSchema = z.object({
     isRookie: z.boolean(),
     confidence: confidenceSchema,
     alternatives: z.array(z.string()),
+    slabbed: z.boolean().default(false),
+    grader: z.enum(['PSA', 'BGS', 'SGC', 'CGC', 'TAG', 'other']).nullable().default(null),
+    grade: z.string().nullable().default(null),
+    certNumber: z.string().nullable().default(null),
   }),
   psaEntryString: z.string(),
   psaManual: z.object({
@@ -93,6 +97,10 @@ export const IDENTIFY_JSON_SCHEMA = {
     'isRookie',
     'confidence',
     'alternatives',
+    'slabbed',
+    'grader',
+    'grade',
+    'certNumber',
   ],
   properties: {
     year: { type: 'string' },
@@ -112,6 +120,10 @@ export const IDENTIFY_JSON_SCHEMA = {
     isRookie: { type: 'boolean' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     alternatives: { type: 'array', items: { type: 'string' } },
+    slabbed: { type: 'boolean' },
+    grader: { type: ['string', 'null'], enum: ['PSA', 'BGS', 'SGC', 'CGC', 'TAG', 'other', null] },
+    grade: { type: ['string', 'null'] },
+    certNumber: { type: ['string', 'null'] },
   },
 } as const
 
@@ -122,6 +134,20 @@ export const CHECKLIST_JSON_SCHEMA = {
   properties: {
     ...IDENTIFY_JSON_SCHEMA.properties,
     checklistUrl: { type: ['string', 'null'] },
+    notes: { type: 'array', items: { type: 'string' } },
+  },
+} as const
+
+export const HELD_PRICE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['average', 'saleCount', 'sourceTag', 'estimationMethod', 'sourceUrls', 'notes'],
+  properties: {
+    average: { type: ['number', 'null'] },
+    saleCount: { type: 'integer' },
+    sourceTag: { type: 'string', enum: ['exact', 'estimated'] },
+    estimationMethod: { type: ['string', 'null'] },
+    sourceUrls: { type: 'array', items: { type: 'string' } },
     notes: { type: 'array', items: { type: 'string' } },
   },
 } as const

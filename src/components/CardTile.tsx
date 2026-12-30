@@ -50,7 +50,7 @@ export function CardTile({
                 {analysis ? formatPsaEntryString(analysis.identification) : card.stageLabel || statusLabel(card)}
               </p>
             </div>
-            {verdict ? <VerdictBadge kind={verdict.kind} label={verdict.label} /> : <StatusChip card={card} />}
+            {analysis?.identification.slabbed ? <span className="rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-slate-200">Already graded</span> : verdict ? <VerdictBadge kind={verdict.kind} label={verdict.label} /> : <StatusChip card={card} />}
           </button>
           {card.example ? <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-amber-300">Example data</p> : null}
           <div className="mt-3 grid grid-cols-3 gap-1.5">
