@@ -46,6 +46,10 @@ export function cardLadderUrl(query: string): string {
   return `https://app.cardladder.com/search?query=${encodeURIComponent(query)}`
 }
 
+export function altUrl(query: string): string {
+  return `https://alt.xyz/browse?q=${encodeURIComponent(query)}`
+}
+
 export function saleLinks(card: CardIdentification, grade: SaleGrade) {
   const query = gradeQuery(card, grade)
   return {
@@ -68,5 +72,7 @@ export function verifyLinks(card: CardIdentification) {
     ebayPsa10: ebaySoldUrl(gradeQuery(card, 'psa10')),
     point130: `https://130point.com/sales/?q=${encodeURIComponent(base)}`,
     priceCharting: `https://www.pricecharting.com/search-products?q=${encodeURIComponent(base)}&type=prices`,
+    alt: altUrl(base),
+    cardLadder: cardLadderUrl(base),
   }
 }

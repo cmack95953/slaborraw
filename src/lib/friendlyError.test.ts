@@ -9,5 +9,6 @@ describe('provider errors', () => {
     expect(friendlyScanError(raw)).toBe(AI_CREDITS_MESSAGE)
     expect(friendlyScanError(raw)).not.toContain('123e4567')
     expect(AI_CREDITS_MESSAGE).toContain('console.x.ai')
+    expect(friendlyXaiError(403, 'permission-denied')).toBe(AI_CREDITS_MESSAGE)
   })
 })

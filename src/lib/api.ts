@@ -83,6 +83,74 @@ export async function suggestSets(
   return data?.suggestions ?? []
 }
 
+export interface SearchCard {
+  id: string
+  title: string
+  year: string
+  setName: string
+  player: string
+  cardNumber: string
+  imageUrl: string | null
+  price: number | null
+  url: string | null
+}
+
+export interface RecentSale {
+  title: string
+  price: number | null
+  soldAt: string | null
+  url: string
+  platform: string
+}
+
+export interface CertLookup {
+  found: boolean
+  grader: 'PSA' | 'CGC' | 'BGS' | 'SGC' | 'TAG'
+  certNumber: string
+  grade: string | null
+  year: string
+  setName: string
+  player: string
+  cardNumber: string
+  variety: string | null
+  imageUrl: string | null
+  source: string
+  error?: string
+}
+
+export async function searchCards(passcode: string, q: string): Promise<SearchCard[]> {
+  const response = await fetch(`${API_URL}/cards/search?q=${encodeURIComponent(q)}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as { cards?: SearchCard[]; error?: string } | null
+  if (!response.ok) throw new ApiError(data?.error || 'Search failed', response.status)
+  return data?.cards ?? []
+}
+
+export async function fetchRecentSales(
+  passcode: string,
+  query: { year?: string; set?: string; player?: string; number?: string; variant?: string },
+): Promise<RecentSale[]> {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) if (value) params.set(key, value)
+  const response = await fetch(`${API_URL}/cards/sales?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as { sales?: RecentSale[] } | null
+  if (!response.ok) return []
+  return data?.sales ?? []
+}
+
+export async function lookupCert(passcode: string, cert: string, grader: string): Promise<CertLookup> {
+  const params = new URLSearchParams({ cert, grader })
+  const response = await fetch(`${API_URL}/certs/lookup?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as CertLookup | null
+  if (!response.ok || !data) throw new ApiError(data?.error || 'Cert not found', response.status)
+  return data
+}
+
 export async function lookupCardImage(
   passcode: string,
   query: { year?: string; set?: string; player?: string; number?: string; variant?: string; sport?: string },

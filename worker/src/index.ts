@@ -6,6 +6,8 @@ import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
 import { rankSets, type SetSuggestion } from './setCatalog'
 import { lookupCardImage } from './cardImage'
+import { recentSales, searchCards } from './cardSearch'
+import { lookupCert } from './certLookup'
 import { callGrok, extractJson } from './xai'
 import { friendlyXaiError, looksLikeRawProviderError } from './xaiError'
 import { runPregrade } from './pregrade'
@@ -37,6 +39,7 @@ interface Env {
   EBAY_CLIENT_SECRET?: string
   EBAY_RU_NAME?: string
   EBAY_ENV?: string
+  PSA_API_TOKEN?: string
 }
 
 const hits = new Map<string, number[]>()
@@ -182,6 +185,42 @@ export default {
         await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(suggestions), { expirationTtl: 60 * 60 * 24 })
       }
       return json({ suggestions }, 200, cors)
+    }
+
+    if (url.pathname === '/certs/lookup' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      try {
+        const result = await lookupCert({
+          cert: url.searchParams.get('cert') || '',
+          grader: url.searchParams.get('grader'),
+        }, env)
+        return json(result, 200, cors)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Cert not found'
+        return json({ found: false, error: message }, 200, cors)
+      }
+    }
+
+    if (url.pathname === '/cards/search' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const q = (url.searchParams.get('q') || '').trim().slice(0, 80)
+      const cards = await searchCards(q, env)
+      return json({ cards }, 200, cors)
+    }
+
+    if (url.pathname === '/cards/sales' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const sales = await recentSales({
+        year: (url.searchParams.get('year') || '').trim().slice(0, 8),
+        set: (url.searchParams.get('set') || '').trim().slice(0, 80),
+        player: (url.searchParams.get('player') || '').trim().slice(0, 60),
+        number: (url.searchParams.get('number') || '').trim().slice(0, 24),
+        variant: (url.searchParams.get('variant') || '').trim().slice(0, 40),
+      }, env)
+      return json({ sales }, 200, cors)
     }
 
     if (url.pathname === '/cards/image' && request.method === 'GET') {
