@@ -56,11 +56,16 @@ export function CardTile({
             <div className="min-w-0 flex-1">
               <p className="truncate text-base font-semibold text-white">{name}</p>
               <p className="mt-0.5 truncate text-xs text-slate-400">
-                {analysis ? formatPsaEntryString(analysis.identification) : card.stageLabel || statusLabel(card)}
+                {card.awaitingBack ? 'Flip it — scan the back' : analysis ? formatPsaEntryString(analysis.identification) : card.stageLabel || statusLabel(card)}
               </p>
             </div>
             {analysis?.identification.slabbed ? <span className="rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-slate-200">Already graded</span> : verdict ? <VerdictBadge kind={verdict.kind} label={verdict.label} /> : <StatusChip card={card} />}
           </button>
+          {analysis ? (
+            <p className={`mt-1 text-[10px] font-semibold ${analysis.identification.setConfidence === 'high' ? 'text-emerald-300' : 'text-amber-200'}`}>
+              {analysis.identification.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+            </p>
+          ) : null}
           {card.example ? <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-amber-300">Example data</p> : null}
           <div className="mt-3 grid grid-cols-3 gap-1.5">
             <PriceTile label="Raw" grade="raw" value={raw} pending={pending} tag={analysis?.comps.raw.sourceTag ?? card.previewComps?.raw?.sourceTag} onOpen={analysis || card.previewIdentification ? onPrice : undefined} />
@@ -87,7 +92,7 @@ export function CardTile({
   )
 
   if (!onRemove) return body
-  return <SwipeRow onDelete={onRemove}>{body}</SwipeRow>
+  return <SwipeRow onDelete={onRemove} className="rounded-[24px]">{body}</SwipeRow>
 }
 
 function StatusChip({ card }: { card: QueueCard }) {

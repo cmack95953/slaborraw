@@ -1,6 +1,6 @@
 import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './schema'
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
-import { runPipeline, fetchVariantComps, type PipelineEvent } from './pipeline'
+import { runPipeline, fetchVariantComps, NeedsBackSignal, NeedsPickSignal, type PipelineEvent } from './pipeline'
 import { cardQuery } from './prompt'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
@@ -58,7 +58,7 @@ export default {
           ok: true,
           identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
           researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
-          apiVersion: 'comps-v3',
+          apiVersion: 'set-v5',
         },
         200,
         cors,
@@ -115,7 +115,7 @@ export default {
 
       const { images, textOverride, textOnly } = parsed.data
       const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? `v3:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
+        ? `v5:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
         : ''
 
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {
@@ -155,6 +155,12 @@ export default {
           if (cacheKey) ctx.waitUntil(writeCache(cacheKey, analysis))
           return json({ analysis }, 200, cors)
         } catch (error) {
+          if (error instanceof NeedsBackSignal) {
+            return json({ needsBack: true, reason: error.reason, identification: error.identification }, 200, cors)
+          }
+          if (error instanceof NeedsPickSignal) {
+            return json({ needsPick: true, identification: error.identification }, 200, cors)
+          }
           const message = error instanceof Error ? error.message : 'Analysis failed'
           return json({ error: message }, 502, cors)
         }
@@ -165,6 +171,14 @@ export default {
           const analysis = await runPipeline(input, emit)
           if (cacheKey) ctx.waitUntil(writeCache(cacheKey, analysis))
         } catch (error) {
+          if (error instanceof NeedsBackSignal) {
+            emit({ type: 'needsBack', reason: error.reason, identification: error.identification })
+            return
+          }
+          if (error instanceof NeedsPickSignal) {
+            emit({ type: 'needsPick', identification: error.identification })
+            return
+          }
           const message = error instanceof Error ? error.message : 'Analysis failed'
           emit({ type: 'error', error: message })
         }

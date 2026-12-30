@@ -8,7 +8,9 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, isDemoQuery, repriceCard, verifyPasscode } from './lib/api'
+import { analyzeCard, isDemoQuery, NeedsBackError, NeedsPickError, repriceCard, verifyPasscode } from './lib/api'
+import type { SetCandidate } from './types'
+import { identifyNeedsBack } from './lib/cardLabel'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
 import { deleteRemoteHistory, mergeHistory, pullHistory, pullThumb, pushHistory, refreshRemotePrice } from './lib/sync'
@@ -142,7 +144,9 @@ export default function App() {
       const images = await Promise.all(
         card.images.map(async (src) => (src.startsWith('data:') ? src : blobToDataUrl(await (await fetch(src)).blob()))),
       )
-      const cacheKey = images[0] ? await hashBlob(await (await fetch(images[0])).blob()) : card.textOnly
+      const cacheKey = images.length
+        ? (await Promise.all(images.map(async (src) => hashBlob(await (await fetch(src)).blob())))).join(':')
+        : card.textOnly
       const analysis = await analyzeCard(
         code,
         {
@@ -162,10 +166,46 @@ export default function App() {
             ),
         },
       )
-      const finished = { ...card, status: 'done' as const, analysis, error: null, stage: null, stageLabel: null, previewName: analysis.identification.playerOrPokemon }
+      if (identifyNeedsBack(analysis.identification, images.length)) {
+        patch(card.id, {
+          status: 'queued',
+          awaitingBack: true,
+          analysis: null,
+          error: analysis.identification.backReason || 'The front did not show the card number, set, or year.',
+          stageLabel: 'Flip it — scan the back',
+          previewName: analysis.identification.playerOrPokemon || null,
+          previewIdentification: analysis.identification,
+        })
+        return
+      }
+      const finished = { ...card, status: 'done' as const, analysis, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: analysis.identification.playerOrPokemon }
       patch(card.id, finished)
       if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
     } catch (error) {
+      if (error instanceof NeedsPickError) {
+        patch(card.id, {
+          status: 'done',
+          awaitingBack: false,
+          analysis: null,
+          error: 'Set not confirmed. Pick a candidate or search.',
+          stageLabel: 'Unconfirmed set',
+          previewName: error.identification.playerOrPokemon || null,
+          previewIdentification: error.identification,
+        })
+        return
+      }
+      if (error instanceof NeedsBackError) {
+        patch(card.id, {
+          status: 'queued',
+          awaitingBack: true,
+          analysis: null,
+          error: error.reason,
+          stageLabel: 'Flip it — scan the back',
+          previewName: error.identification?.playerOrPokemon || null,
+          previewIdentification: error.identification,
+        })
+        return
+      }
       const message = error instanceof Error ? error.message : 'Analysis failed'
       if (message === 'Passcode rejected') {
         clearPasscode()
@@ -196,9 +236,18 @@ export default function App() {
         continue
       }
 
-      const waiting = frontBack ? queueRef.current.find((card) => card.awaitingBack) : null
+      const waiting = queueRef.current.find((card) => card.awaitingBack)
       if (waiting) {
-        patch(waiting.id, { images: [...waiting.images, url], awaitingBack: false, status: demoMode ? 'done' : 'queued' })
+        // Front stays images[0]; the back is images[1] for re-identify and later pre-grade.
+        patch(waiting.id, {
+          images: [...waiting.images, url],
+          awaitingBack: false,
+          status: demoMode ? 'done' : 'queued',
+          analysis: null,
+          error: null,
+          stageLabel: 'Queued',
+          previewIdentification: null,
+        })
         flash('Back captured')
         continue
       }
@@ -417,8 +466,22 @@ export default function App() {
     window.setTimeout(() => setToast(null), 2200)
   }
 
+  function pickCandidate(id: string, candidate: SetCandidate) {
+    const label = [candidate.year, candidate.manufacturer, candidate.setName, candidate.subsetInsert, candidate.officialParallel, candidate.cardNumber ? `#${candidate.cardNumber}` : '', candidate.printRun].filter(Boolean).join(' ')
+    patch(id, {
+      textOnly: label,
+      textOverride: label,
+      awaitingBack: false,
+      status: 'queued',
+      analysis: null,
+      error: null,
+      stageLabel: 'Verifying set',
+      previewIdentification: null,
+    })
+  }
+
   function retryCard(id: string) {
-    patch(id, { status: 'queued', error: null, stage: null, stageLabel: 'Queued', analysis: null, previewName: null, previewIdentification: null, previewComps: null })
+    patch(id, { status: 'queued', awaitingBack: false, error: null, stage: null, stageLabel: 'Queued', analysis: null, previewName: null, previewIdentification: null, previewComps: null })
   }
 
   function removeQueueCard(id: string) {
@@ -506,7 +569,7 @@ export default function App() {
 
   async function lookupCard(query: string) {
     if (searchTarget && searchTarget !== 'new') {
-      patch(searchTarget, { textOnly: query, textOverride: query, status: demoMode ? 'done' : 'queued', analysis: null, previewName: null, previewIdentification: null })
+      patch(searchTarget, { textOnly: query, textOverride: query, awaitingBack: false, status: demoMode ? 'done' : 'queued', analysis: null, previewName: null, previewIdentification: null })
     } else {
       const card = { ...newCard('', false), images: [], textOnly: query, status: demoMode ? 'done' as const : 'queued' as const }
       setQueue((current) => [card, ...current])
@@ -542,6 +605,8 @@ export default function App() {
           onEdit={(id) => setSearchTarget(id)}
           onRemove={removeQueueCard}
           onRetry={retryCard}
+          backMode={scanCards.some((card) => card.awaitingBack)}
+          onPickSet={(id, candidate) => void pickCandidate(id, candidate)}
           onCondition={(id, condition: RawCondition) => patch(id, { condition, holdingKind: 'raw' })}
           onGraded={(id) => patch(id, { holdingKind: 'psa10', holdingLabel: 'PSA 10' })}
           onQuantity={(id, quantity) => patch(id, { quantity })}

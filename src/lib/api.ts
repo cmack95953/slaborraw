@@ -9,6 +9,24 @@ export class ApiError extends Error {
   }
 }
 
+export class NeedsPickError extends ApiError {
+  identification: CardIdentification
+  constructor(identification: CardIdentification) {
+    super('Pick the matching set', 200)
+    this.identification = identification
+  }
+}
+
+export class NeedsBackError extends ApiError {
+  reason: string
+  identification: CardIdentification | null
+  constructor(reason: string, identification: CardIdentification | null) {
+    super(reason, 200)
+    this.reason = reason
+    this.identification = identification
+  }
+}
+
 export interface AnalyzeHandlers {
   onStage?: (stage: AnalyzeStage, label: string) => void
   onIdentified?: (name: string, identification: CardIdentification) => void
@@ -70,8 +88,10 @@ export async function analyzeCard(
   }
 
   const data = (await response.json().catch(() => null)) as
-    | { analysis?: CardAnalysis; error?: string }
+    | { analysis?: CardAnalysis; error?: string; needsBack?: boolean; needsPick?: boolean; reason?: string; identification?: CardIdentification }
     | null
+  if (data?.needsBack) throw new NeedsBackError(data.reason || 'Scan the back for card # and set', data.identification ?? null)
+  if (data?.needsPick && data.identification) throw new NeedsPickError(data.identification)
   if (!response.ok || !data?.analysis) {
     throw new ApiError(data?.error || `Analyze failed (${response.status})`, response.status)
   }
@@ -84,6 +104,8 @@ async function readNdjson(response: Response, handlers: AnalyzeHandlers): Promis
   let buffer = ''
   let analysis: CardAnalysis | null = null
   let error: string | null = null
+  let needsBack: NeedsBackError | null = null
+  let needsPick: NeedsPickError | null = null
 
   while (true) {
     const { value, done } = await reader.read()
@@ -102,6 +124,7 @@ async function readNdjson(response: Response, handlers: AnalyzeHandlers): Promis
         comps?: Partial<CardAnalysis['comps']>
         analysis?: CardAnalysis
         error?: string
+        reason?: string
       }
       if (event.type === 'stage' && event.stage) handlers.onStage?.(event.stage, event.label || event.stage)
       if (event.type === 'identified' && event.name && event.identification) {
@@ -109,10 +132,18 @@ async function readNdjson(response: Response, handlers: AnalyzeHandlers): Promis
       }
       if (event.type === 'partial' && event.comps) handlers.onPartial?.(event.comps)
       if (event.type === 'done' && event.analysis) analysis = event.analysis
+      if (event.type === 'needsBack') {
+        needsBack = new NeedsBackError(event.reason || 'Scan the back for card # and set', event.identification ?? null)
+      }
+      if (event.type === 'needsPick' && event.identification) {
+        needsPick = new NeedsPickError(event.identification)
+      }
       if (event.type === 'error') error = event.error || 'Analysis failed'
     }
   }
 
+  if (needsBack) throw needsBack
+  if (needsPick) throw needsPick
   if (error) throw new ApiError(error, response.status || 502)
   if (!analysis) throw new ApiError('Analysis stream ended without a result', 502)
   return analysis

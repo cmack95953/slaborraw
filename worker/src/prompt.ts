@@ -1,5 +1,7 @@
 export const IDENTIFY_PROMPT = `You identify trading cards from photos or pasted details. Do not search the web. Do not judge physical condition or guess a grade.
 
+If the front photo does not clearly show the card number, set name, and year, or you are not confident, do not guess. Leave missing fields as empty strings and set needsBack true with a short backReason. Never return the text "null", "undefined", or "Error". The back usually shows the card number, set name, year, and copyright. When a back photo is attached, read those details from it.
+
 Return JSON only:
 {
   "year": "2024",
@@ -25,7 +27,9 @@ Return JSON only:
   "isRelic": false,
   "relicType": null,
   "serial": null,
-  "variants": []
+  "variants": [],
+  "needsBack": false,
+  "backReason": null
 }
 
 sportOrCategory must be one of Baseball, Football, Basketball, Hockey, Soccer, Pokemon, Other.
@@ -42,6 +46,48 @@ Look carefully for an autograph, relic, patch, and serial stamp. A colored paral
 - If the autograph belongs to a named checklist subset, put that official subset in subsetInsert, for example "Best Performers Autographs". Always include Auto in officialParallel or subsetInsert when isAuto is true.
 Pokemon: set isAuto true only for a real signature or a signed/staff-signed card. Do not treat the illustrator credit, copyright line, set logo, or a normal stamp as an autograph. A staff promo stamp is not an autograph unless a signature is also visible.
 variants is a short list of the other official parallels or finishes for this same card number, up to 8. Sports examples: "Orange Refractor /25", "Orange Geometric Refractor /25", "Refractor", "Gold /50". Pokemon examples: "Holo", "Reverse Holo", and other reverse patterns when they exist. Each item is {"label":"Orange Refractor /25","officialParallel":"Orange Refractor","printRun":"/25","subsetInsert":null}. Include the current variant in the list.`
+
+export const EVIDENCE_PROMPT = `Extract only what is visible on the card photos. Do not search the web. Do not guess a set name that is not printed.
+
+Return JSON only:
+{
+  "playerOrPokemon": "",
+  "team": "",
+  "uniformLevel": "unknown",
+  "brandText": [],
+  "designNotes": "",
+  "cardNumber": "",
+  "serial": null,
+  "yearText": "",
+  "rcLogo": false,
+  "isAuto": false,
+  "isRelic": false,
+  "relicType": null,
+  "visibleSetText": "",
+  "sportOrCategory": "Other",
+  "language": null,
+  "slabbed": false,
+  "grader": null,
+  "grade": null,
+  "certNumber": null
+}
+
+uniformLevel is "pro" for an NFL, MLB, NBA, NHL, or other professional uniform, "college" for a college uniform, otherwise "unknown".
+brandText is visible logo or brand words such as Topps, Bowman, Chrome, Panini, Prizm, Donruss, Select.
+cardNumber is only the number actually visible. Leave it empty if it is hidden or glared.
+A pro uniform is not a college card. Do not infer Bowman University from a professional uniform.
+If a back photo is attached, read the card number, set name, year, and copyright from it.`
+
+export const SET_VERIFY_PROMPT = `Verify the card set against live checklist sources. Use web search. Prefer Beckett, Cardboard Connection, TCDB, Topps or Panini checklists, and 130point or eBay sold titles.
+
+The first message contains observable evidence only. Confirm year, manufacturer, set, subset, card number, and parallel are consistent with that evidence. The card must exist on the checklist. The team must match: a pro uniform cannot be a college set such as Bowman University or Bowman University Best. Rookie-year rules must match the player.
+
+setConfidence is "high" only when a checklist source confirms the exact card number in that set and the parallel exists. Otherwise use "medium" or "low".
+verificationSources must be the checklist or sold-title URLs you used.
+candidateSets is the top 2 or 3 plausible checklist matches when confidence is not high. Never invent a set to fill a gap.
+If the evidence conflicts with a candidate, drop that candidate.
+
+Return the identification JSON, including setConfidence, verificationSources, team, uniformLevel, candidateSets, needsBack, and backReason.`
 
 export const CHECKLIST_PROMPT = `Verify this trading card against a live official checklist. Use web search. Prefer Topps, Panini, Bowman, Upper Deck, Beckett, Cardboard Connection, Checklist Insider, TCDB, PSA catalog, Bulbapedia, pokemon.com, or Serebii.
 

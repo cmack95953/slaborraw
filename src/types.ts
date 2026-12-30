@@ -44,6 +44,24 @@ export interface CardIdentification {
   relicType?: 'patch' | 'relic' | 'memorabilia' | null
   serial?: string | null
   variants?: CardVariant[]
+  needsBack?: boolean
+  backReason?: string | null
+  setConfidence?: Confidence
+  verificationSources?: string[]
+  team?: string
+  uniformLevel?: 'pro' | 'college' | 'unknown'
+  candidateSets?: SetCandidate[]
+}
+
+export interface SetCandidate {
+  label: string
+  year: string
+  manufacturer: string
+  setName: string
+  subsetInsert: string | null
+  cardNumber: string
+  officialParallel: string | null
+  printRun: string | null
 }
 
 export interface CardVariant {

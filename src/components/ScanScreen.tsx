@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Flashlight, HelpCircle, Pencil, Search, X, Zap } from 'lucide-react'
 import { marketPrice } from '../lib/collection'
+import { coverCrop, fitGuide } from '../lib/cardFrame'
+import { cleanCardField, scanHeader } from '../lib/cardLabel'
 import { captureVideoFrame, languageBadge, openRearCamera, setTorch, setZoom, shutterFeedback, stopCamera } from '../lib/liveCamera'
 import { ensureCameraPermission } from '../lib/native'
 import { formatMoney } from '../lib/roi'
@@ -35,6 +37,8 @@ export function ScanScreen({
   onSolds,
   onVariant,
   onRetry,
+  backMode,
+  onPickSet,
 }: {
   cards: QueueCard[]
   slabMode: boolean
@@ -54,8 +58,11 @@ export function ScanScreen({
   onSolds: (id: string) => void
   onVariant: (id: string) => void
   onRetry: (id: string) => void
+  backMode: boolean
+  onPickSet: (id: string, candidate: import('../types').SetCandidate) => void
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const viewRef = useRef<HTMLDivElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const capturing = useRef(false)
   const touchX = useRef<number | null>(null)
@@ -68,6 +75,7 @@ export function ScanScreen({
   const [help, setHelp] = useState(false)
   const [index, setIndex] = useState(0)
   const [flight, setFlight] = useState<string | null>(null)
+  const [guide, setGuide] = useState({ x: 0, y: 0, width: 0, height: 0 })
 
   useEffect(() => {
     let cancelled = false
@@ -96,6 +104,19 @@ export function ScanScreen({
   }, [])
 
   useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const update = () => {
+      const rect = view.getBoundingClientRect()
+      setGuide(fitGuide(rect.width, rect.height, slabMode))
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(view)
+    return () => observer.disconnect()
+  }, [slabMode])
+
+  useEffect(() => {
     const newest = cards[0]?.id ?? null
     if (newest && newest !== newestId.current) {
       newestId.current = newest
@@ -110,7 +131,11 @@ export function ScanScreen({
     if (!video || !ready || capturing.current) return
     capturing.current = true
     try {
-      const frame = await captureVideoFrame(video)
+      const view = viewRef.current?.getBoundingClientRect()
+      const crop = view && guide.width
+        ? coverCrop(video.videoWidth, video.videoHeight, view.width, view.height, guide)
+        : undefined
+      const frame = await captureVideoFrame(video, crop)
       const url = URL.createObjectURL(frame)
       setFrameFlash(true)
       setFlight(url)
@@ -131,13 +156,16 @@ export function ScanScreen({
 
   return (
     <div className="fixed inset-0 z-40 bg-[#0b1220] text-white">
-      <div className="relative h-[66dvh] overflow-hidden bg-black" onClick={() => void snap()}>
+      <div ref={viewRef} className="relative h-[66dvh] overflow-hidden bg-black" onClick={() => void snap()}>
         <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className={`h-[58%] w-[62%] rounded-[22px] border-[3px] ${frameFlash ? 'border-white' : 'border-emerald-400'} shadow-[0_0_0_999px_rgba(2,6,23,0.28)]`} />
+        <div className="pointer-events-none absolute inset-0">
+          <div
+            className={`absolute rounded-[18px] border-[3px] ${frameFlash ? 'border-white' : 'border-emerald-400'} shadow-[0_0_0_999px_rgba(2,6,23,0.28)]`}
+            style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }}
+          />
         </div>
-        <p className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs text-white">
-          Fill frame with card, then tap to scan
+        <p className="pointer-events-none absolute bottom-[4.6rem] left-1/2 max-w-[70%] -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white">
+          {backMode ? 'Scan the back for card # and set' : slabMode ? 'Fill the slab outline, then tap to scan' : 'Fill the card outline, then tap to scan'}
         </p>
         {flight ? <img src={flight} alt="" className="scan-flight pointer-events-none absolute left-1/2 top-[36%] h-28 w-20 rounded-xl object-cover" /> : null}
         <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 safe-top" onClick={(event) => event.stopPropagation()}>
@@ -175,17 +203,17 @@ export function ScanScreen({
             Tap the card to scan and keep going. Results fill in below while pricing runs. Use search to correct a match.
           </p>
         ) : null}
+      </div>
+
+      <section className="flex h-[34dvh] flex-col rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
         {error ? (
-          <div className="absolute inset-x-6 top-16 rounded-2xl bg-black/80 p-3 text-center text-sm" onClick={(event) => event.stopPropagation()}>
+          <div className="mb-2 rounded-2xl bg-black/40 p-3 text-center text-sm">
             <p>{error}</p>
             <button type="button" onClick={onFallback} className="mt-2 h-10 w-full rounded-xl bg-teal-300 text-sm font-semibold text-slate-950">
               Use photo picker
             </button>
           </div>
         ) : null}
-      </div>
-
-      <section className="flex h-[34dvh] flex-col rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
         <div className="flex items-center justify-between">
           <p className="text-lg font-semibold">Total {formatMoney(total, 2)}</p>
           <button
@@ -221,6 +249,7 @@ export function ScanScreen({
               onEdit={() => onEdit(current.id)}
               onRemove={() => onRemove(current.id)}
               onRetry={() => onRetry(current.id)}
+              onPickSet={(candidate) => onPickSet(current.id, candidate)}
               onCondition={(condition) => onCondition(current.id, condition)}
               onGraded={() => onGraded(current.id)}
               onQuantity={(quantity) => onQuantity(current.id, quantity)}
@@ -256,12 +285,14 @@ function ScanResult({
   onSolds,
   onVariant,
   onRetry,
+  onPickSet,
 }: {
   card: QueueCard
   fastMode: boolean
   onEdit: () => void
   onRemove: () => void
   onRetry: () => void
+  onPickSet: (candidate: import('../types').SetCandidate) => void
   onCondition: (condition: RawCondition) => void
   onGraded: () => void
   onQuantity: (quantity: number) => void
@@ -280,6 +311,49 @@ function ScanResult({
           <div className="skeleton h-3 w-1/3 rounded" />
         </div>
         <button type="button" onClick={onRemove} aria-label="Remove scan" className="h-9 w-9 shrink-0 rounded-full bg-white/5 text-slate-200">×</button>
+      </div>
+    )
+  }
+
+  if (card.awaitingBack) {
+    return (
+      <div className="flex gap-3">
+        <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
+          {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-white">Flip it — scan the back</p>
+          <p className="mt-1 text-xs leading-4 text-slate-300">{card.error || 'The front did not show the card number, set, or year.'}</p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={onEdit} className="h-9 rounded-full border border-white/15 px-3 text-xs font-semibold">Search</button>
+            <button type="button" onClick={onRemove} className="h-9 rounded-full bg-rose-500/20 px-3 text-xs font-semibold text-rose-100">Remove</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (card.previewIdentification?.candidateSets?.length && card.previewIdentification.setConfidence !== 'high' && !card.analysis) {
+    return (
+      <div className="flex gap-3">
+        <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
+          {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-white">{cleanCardField(card.previewIdentification.playerOrPokemon) || 'Unconfirmed set'}</p>
+          <p className="mt-1 text-xs text-amber-200">Unconfirmed</p>
+          <div className="mt-2 flex flex-wrap gap-1">
+            {card.previewIdentification.candidateSets.slice(0, 3).map((candidate) => (
+              <button key={candidate.label} type="button" onClick={() => onPickSet(candidate)} className="rounded-full bg-white/10 px-2 py-1 text-[11px] text-white">
+                {candidate.label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={onEdit} className="h-9 rounded-full border border-white/15 px-3 text-xs font-semibold">Search</button>
+            <button type="button" onClick={onRemove} className="h-9 rounded-full bg-rose-500/20 px-3 text-xs font-semibold text-rose-100">Remove</button>
+          </div>
+        </div>
       </div>
     )
   }
@@ -303,8 +377,8 @@ function ScanResult({
     )
   }
 
-  const header = id ? `#${id.cardNumber || '—'} ${id.setName}` : card.stageLabel || 'Looking up card'
-  const name = id?.playerOrPokemon || card.previewName || (fastMode ? 'Identified' : 'Pricing')
+  const header = id ? scanHeader(id) : card.stageLabel || 'Looking up card'
+  const name = cleanCardField(id?.playerOrPokemon) || cleanCardField(card.previewName) || (fastMode ? 'Identified' : 'Pricing')
   return (
     <div className="flex gap-3">
       <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
@@ -313,7 +387,10 @@ function ScanResult({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
-          <button type="button" onClick={onVariant} className="truncate text-left text-xs text-teal-200">{header} · {id?.officialParallel || 'Base'}{id?.isAuto ? ' Auto' : ''}</button>
+          <button type="button" onClick={onVariant} className="truncate text-left text-xs text-teal-200">{header}</button>
+          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${id?.setConfidence === 'high' ? 'bg-emerald-400/15 text-emerald-200' : 'bg-amber-400/15 text-amber-100'}`}>
+            {id?.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+          </span>
           <div className="flex gap-1">
             <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
             <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>

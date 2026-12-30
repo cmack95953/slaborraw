@@ -12,13 +12,15 @@ import {
 } from './schema'
 import {
   CHECKLIST_PROMPT,
+  EVIDENCE_PROMPT,
   GRADED_COMPS_PROMPT,
-  IDENTIFY_PROMPT,
   RAW_COMPS_PROMPT,
+  SET_VERIFY_PROMPT,
   cardQuery,
 } from './prompt'
 import { callGrok, extractJson, type JsonSchemaFormat } from './xai'
 import { fillFromRaw, labelNoPsaSales, missingPrice, NO_PSA_SALES } from './compsFallback'
+import { applySetDecision, type SetEvidence } from './setVerify'
 
 const identificationSchema = cardAnalysisSchema.shape.identification
 
@@ -49,6 +51,47 @@ const UNAVAILABLE_COMP = {
 
 export type StageName = 'identifying' | 'checklist' | 'raw' | 'graded' | 'calculating'
 
+export class NeedsPickSignal extends Error {
+  identification: CardAnalysis['identification']
+  constructor(identification: CardAnalysis['identification']) {
+    super('Pick the matching set')
+    this.identification = identification
+  }
+}
+
+export class NeedsBackSignal extends Error {
+  reason: string
+  identification: CardAnalysis['identification']
+  constructor(reason: string, identification: CardAnalysis['identification']) {
+    super(reason)
+    this.reason = reason
+    this.identification = identification
+  }
+}
+
+function blankField(value: string | null | undefined): boolean {
+  const text = (value ?? '').trim()
+  return !text || /^(null|undefined|error|unknown|n\/a)$/i.test(text)
+}
+
+function cleanIdentification(card: CardAnalysis['identification']): CardAnalysis['identification'] {
+  const clean = (value: string | null | undefined) => (blankField(value) ? '' : (value ?? '').trim())
+  return {
+    ...card,
+    year: clean(card.year),
+    manufacturer: clean(card.manufacturer),
+    setName: clean(card.setName),
+    cardNumber: clean(card.cardNumber),
+    playerOrPokemon: clean(card.playerOrPokemon),
+    officialParallel: blankField(card.officialParallel) ? null : card.officialParallel,
+  }
+}
+
+function shouldAskForBack(card: CardAnalysis['identification'], imageCount: number, textOnly: boolean): boolean {
+  if (textOnly || imageCount >= 2) return false
+  return Boolean(card.needsBack) || card.setConfidence !== 'high' || card.confidence === 'low' || blankField(card.year) || blankField(card.setName) || blankField(card.cardNumber)
+}
+
 export interface PipelineInput {
   apiKey: string
   identifyModel: string
@@ -59,7 +102,8 @@ export interface PipelineInput {
 }
 
 export interface PipelineEvent {
-  type: 'stage' | 'identified' | 'partial' | 'done' | 'error'
+  type: 'stage' | 'identified' | 'partial' | 'done' | 'error' | 'needsBack' | 'needsPick'
+  reason?: string
   stage?: StageName
   label?: string
   name?: string
@@ -79,19 +123,28 @@ export async function runPipeline(
 
   emit({ type: 'stage', stage: 'identifying', label: 'Identifying' })
   const identified = await identifyCard(input, hint)
-  identified.card = normalizeTraits(identified.card)
-  if (!identified.card.playerOrPokemon.trim() || !identified.card.setName.trim() || !identified.card.year.trim()) {
-    throw new Error('Could not read the set or card number. A toploader or glare may be hiding the card. Retry, or search manually.')
-  }
-  timings.identify = identified.ms
+  identified.card = cleanIdentification(normalizeTraits(identified.card))
   emit({
     type: 'identified',
     name: identified.card.playerOrPokemon,
     identification: identified.card,
   })
+  emit({ type: 'stage', stage: 'checklist', label: 'Verifying set' })
+  if (identified.card.setConfidence !== 'high' && (input.images.length >= 2 || Boolean(input.textOnly?.trim()))) {
+    emit({ type: 'needsPick', identification: identified.card, name: identified.card.playerOrPokemon || undefined })
+    throw new NeedsPickSignal(identified.card)
+  }
+  if (shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim())) || identified.card.setConfidence !== 'high' && input.images.length < 2 && !input.textOnly?.trim()) {
+    const reason = identified.card.backReason?.trim() || 'The front did not show the card number, set, or year.'
+    emit({ type: 'needsBack', reason, identification: identified.card, name: identified.card.playerOrPokemon || undefined })
+    throw new NeedsBackSignal(reason, identified.card)
+  }
+  if (!identified.card.playerOrPokemon.trim() || !identified.card.setName.trim() || !identified.card.year.trim() || !identified.card.cardNumber.trim()) {
+    throw new Error('Could not read the set or card number from the front and back. Retry, or search manually.')
+  }
+  timings.identify = identified.ms
 
   const query = cardQuery(identified.card)
-  emit({ type: 'stage', stage: 'checklist', label: 'Checking checklist' })
 
   if (identified.card.slabbed) {
     const heldLabel = heldGradeLabel(identified.card)
@@ -192,50 +245,165 @@ export async function runPipeline(
   return parsed.data
 }
 
+const evidenceSchema = z.object({
+  playerOrPokemon: z.string(),
+  team: z.string(),
+  uniformLevel: z.enum(['pro', 'college', 'unknown']),
+  brandText: z.array(z.string()),
+  designNotes: z.string(),
+  cardNumber: z.string(),
+  serial: z.string().nullable(),
+  yearText: z.string(),
+  rcLogo: z.boolean(),
+  isAuto: z.boolean(),
+  isRelic: z.boolean(),
+  relicType: z.enum(['patch', 'relic', 'memorabilia']).nullable(),
+  visibleSetText: z.string(),
+  sportOrCategory: z.enum(['Baseball', 'Football', 'Basketball', 'Hockey', 'Soccer', 'Pokemon', 'Other']),
+  language: z.string().nullable(),
+  slabbed: z.boolean(),
+  grader: z.enum(['PSA', 'BGS', 'SGC', 'CGC', 'TAG', 'other']).nullable(),
+  grade: z.string().nullable(),
+  certNumber: z.string().nullable(),
+})
+
+const EVIDENCE_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['playerOrPokemon', 'team', 'uniformLevel', 'brandText', 'designNotes', 'cardNumber', 'serial', 'yearText', 'rcLogo', 'isAuto', 'isRelic', 'relicType', 'visibleSetText', 'sportOrCategory', 'language', 'slabbed', 'grader', 'grade', 'certNumber'],
+  properties: {
+    playerOrPokemon: { type: 'string' },
+    team: { type: 'string' },
+    uniformLevel: { type: 'string', enum: ['pro', 'college', 'unknown'] },
+    brandText: { type: 'array', items: { type: 'string' } },
+    designNotes: { type: 'string' },
+    cardNumber: { type: 'string' },
+    serial: { type: ['string', 'null'] },
+    yearText: { type: 'string' },
+    rcLogo: { type: 'boolean' },
+    isAuto: { type: 'boolean' },
+    isRelic: { type: 'boolean' },
+    relicType: { type: ['string', 'null'], enum: ['patch', 'relic', 'memorabilia', null] },
+    visibleSetText: { type: 'string' },
+    sportOrCategory: { type: 'string', enum: ['Baseball', 'Football', 'Basketball', 'Hockey', 'Soccer', 'Pokemon', 'Other'] },
+    language: { type: ['string', 'null'] },
+    slabbed: { type: 'boolean' },
+    grader: { type: ['string', 'null'], enum: ['PSA', 'BGS', 'SGC', 'CGC', 'TAG', 'other', null] },
+    grade: { type: ['string', 'null'] },
+    certNumber: { type: ['string', 'null'] },
+  },
+} as const
+
 async function identifyCard(input: PipelineInput, hint: string) {
-  const text = [
-    'Identify this trading card.',
-    `Images attached: ${input.images.length}.`,
-    hint ? `Collector notes:\n${hint}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-
-  try {
-    const result = await callStructured({
+  const started = Date.now()
+  let evidence: SetEvidence & z.infer<typeof evidenceSchema>
+  if (input.images.length) {
+    const seen = await callStructured({
       apiKey: input.apiKey,
       model: input.identifyModel,
-      system: IDENTIFY_PROMPT,
-      text,
+      system: EVIDENCE_PROMPT,
+      text: [`Read the visible evidence only.`, `Images attached: ${input.images.length}.`, hint ? `Collector notes:\n${hint}` : ''].filter(Boolean).join('\n\n'),
       images: input.images,
       imageDetail: 'high',
       search: false,
-      format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
-      schema: identificationSchema,
+      format: { name: 'evidence', schema: EVIDENCE_JSON_SCHEMA as unknown as Record<string, unknown> },
+      schema: evidenceSchema,
     })
-    if (result.data.playerOrPokemon.trim() && result.data.setName.trim() && result.data.year.trim()) {
-      return { card: result.data, ms: result.ms }
+    evidence = seen.data
+  } else {
+    evidence = {
+      playerOrPokemon: hint,
+      team: '',
+      uniformLevel: 'unknown',
+      brandText: [],
+      designNotes: hint,
+      cardNumber: '',
+      serial: null,
+      yearText: '',
+      rcLogo: false,
+      isAuto: /\bauto/i.test(hint),
+      isRelic: /\b(relic|patch)\b/i.test(hint),
+      relicType: null,
+      visibleSetText: hint,
+      sportOrCategory: 'Other',
+      language: null,
+      slabbed: false,
+      grader: null,
+      grade: null,
+      certNumber: null,
     }
-  } catch {
-    // Retry once. Toploader glare often makes the first read incomplete.
   }
 
-  try {
-    const retry = await callStructured({
-      apiKey: input.apiKey,
-      model: input.identifyModel,
-      system: `${IDENTIFY_PROMPT}\nThe first read failed or was incomplete. Look again through any toploader, sleeve, or glare. Return the best readable year, set, player, and card number.`,
-      text,
-      images: input.images,
-      imageDetail: 'high',
-      search: false,
-      format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
-      schema: identificationSchema,
-    })
-    return { card: retry.data, ms: retry.ms }
-  } catch {
-    throw new Error('Could not read the set or card number. A toploader or glare may be hiding the card. Retry, or search manually.')
+  const verified = await callStructured({
+    apiKey: input.apiKey,
+    model: input.researchModel,
+    system: SET_VERIFY_PROMPT,
+    text: `Observable evidence:\n${JSON.stringify(evidence)}\nCollector notes:\n${hint || 'none'}\nImages attached: ${input.images.length}.`,
+    search: true,
+    format: { name: 'identify', schema: IDENTIFY_JSON_SCHEMA },
+    schema: identificationSchema,
+  })
+
+  const decision = applySetDecision(
+    {
+      playerOrPokemon: evidence.playerOrPokemon,
+      team: evidence.team,
+      uniformLevel: evidence.uniformLevel,
+      brandText: evidence.brandText,
+      designNotes: evidence.designNotes,
+      cardNumber: evidence.cardNumber,
+      serial: evidence.serial,
+      yearText: evidence.yearText,
+      rcLogo: evidence.rcLogo,
+      isAuto: evidence.isAuto,
+      isRelic: evidence.isRelic,
+      visibleSetText: evidence.visibleSetText,
+      sportOrCategory: evidence.sportOrCategory,
+    },
+    {
+      year: verified.data.year,
+      manufacturer: verified.data.manufacturer,
+      setName: verified.data.setName,
+      subsetInsert: verified.data.subsetInsert,
+      cardNumber: verified.data.cardNumber || evidence.cardNumber,
+      officialParallel: verified.data.officialParallel,
+      printRun: verified.data.printRun,
+      setConfidence: verified.data.setConfidence,
+      verificationSources: verified.data.verificationSources,
+      checklistConfirmed: verified.data.verificationSources.length > 0 && Boolean((verified.data.cardNumber || evidence.cardNumber).trim()),
+      parallelConfirmed: !verified.data.officialParallel || verified.data.verificationSources.length > 0,
+      candidateSets: verified.data.candidateSets,
+      team: verified.data.team || evidence.team,
+      uniformLevel: evidence.uniformLevel,
+    },
+    input.images.length || (input.textOnly ? 2 : 1),
+  )
+
+  const card = {
+    ...verified.data,
+    playerOrPokemon: verified.data.playerOrPokemon || evidence.playerOrPokemon,
+    cardNumber: decision.setName ? (verified.data.cardNumber || evidence.cardNumber) : verified.data.cardNumber,
+    setName: decision.rejected ? '' : verified.data.setName,
+    year: decision.rejected ? '' : verified.data.year,
+    isAuto: verified.data.isAuto || evidence.isAuto,
+    isRelic: verified.data.isRelic || evidence.isRelic,
+    relicType: verified.data.relicType ?? evidence.relicType,
+    serial: verified.data.serial ?? evidence.serial,
+    team: evidence.team || verified.data.team,
+    uniformLevel: evidence.uniformLevel,
+    setConfidence: decision.setConfidence,
+    verificationSources: verified.data.verificationSources,
+    candidateSets: decision.candidateSets,
+    needsBack: decision.needsBack,
+    backReason: decision.reason,
+    slabbed: evidence.slabbed || verified.data.slabbed,
+    grader: evidence.grader ?? verified.data.grader,
+    grade: evidence.grade ?? verified.data.grade,
+    certNumber: evidence.certNumber ?? verified.data.certNumber,
+    sportOrCategory: evidence.sportOrCategory === 'Other' ? verified.data.sportOrCategory : evidence.sportOrCategory,
   }
+
+  return { card, ms: Date.now() - started }
 }
 
 async function fillMissingPrices(
@@ -345,6 +513,11 @@ function keepTraits(
     relicType: next.relicType ?? previous.relicType ?? null,
     serial: next.serial ?? previous.serial ?? null,
     variants: next.variants?.length ? next.variants : previous.variants ?? [],
+    setConfidence: previous.setConfidence === 'high' ? previous.setConfidence : next.setConfidence,
+    verificationSources: next.verificationSources?.length ? next.verificationSources : previous.verificationSources,
+    candidateSets: next.candidateSets?.length ? next.candidateSets : previous.candidateSets,
+    team: next.team || previous.team,
+    uniformLevel: previous.uniformLevel !== 'unknown' ? previous.uniformLevel : next.uniformLevel,
   })
 }
 

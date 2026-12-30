@@ -22,16 +22,22 @@ export function stopCamera(stream: MediaStream | null): void {
   stream?.getTracks().forEach((track) => track.stop())
 }
 
-export async function captureVideoFrame(video: HTMLVideoElement): Promise<Blob> {
+export async function captureVideoFrame(
+  video: HTMLVideoElement,
+  crop?: { x: number; y: number; width: number; height: number },
+): Promise<Blob> {
   const width = video.videoWidth
   const height = video.videoHeight
   if (!width || !height) throw new Error('Camera is not ready')
+  const source = crop && crop.width > 8 && crop.height > 8
+    ? crop
+    : { x: 0, y: 0, width, height }
   const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
+  canvas.width = Math.max(1, Math.round(source.width))
+  canvas.height = Math.max(1, Math.round(source.height))
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Could not capture frame')
-  context.drawImage(video, 0, 0, width, height)
+  context.drawImage(video, source.x, source.y, source.width, source.height, 0, 0, canvas.width, canvas.height)
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
   if (!blob) throw new Error('Could not capture frame')
   return blob

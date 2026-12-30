@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronLeft, X } from 'lucide-react'
+import { scanHeader } from '../lib/cardLabel'
 import { marketPrice } from '../lib/collection'
 import { formatMoney } from '../lib/roi'
 import type { QueueCard } from '../types'
@@ -58,7 +59,7 @@ export function ReviewScans({
                     <TraitBadges card={id} />
                   </div>
                   <button type="button" onClick={() => onVariant(card.id)} className="truncate text-left text-xs text-teal-200">
-                    #{id?.cardNumber || '—'} · {id?.officialParallel || id?.setName || 'Unknown set'}{id?.isAuto ? ' Auto' : ''}
+                    {card.awaitingBack ? 'Flip it — scan the back' : scanHeader(id ?? null)}
                   </button>
                   <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
                 </div>

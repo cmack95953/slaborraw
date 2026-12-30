@@ -14,11 +14,11 @@ export function SwipeRow({
 
   return (
     <div className={`relative overflow-hidden ${className}`}>
-      <div className="absolute inset-y-0 right-0 flex w-24 items-center justify-center bg-rose-500 text-sm font-semibold text-white">
+      <div className={`absolute inset-y-0 right-0 flex w-24 items-center justify-center bg-rose-500 text-sm font-semibold text-white ${dx < 0 ? 'opacity-100' : 'opacity-0'}`}>
         Delete
       </div>
       <div
-        className="relative bg-inherit"
+        className="relative rounded-[inherit] bg-[#1e293b]"
         style={{ transform: `translateX(${dx}px)` }}
         onTouchStart={(event) => {
           startX.current = event.changedTouches[0]?.clientX ?? null

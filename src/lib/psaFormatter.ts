@@ -1,4 +1,5 @@
 import type { CardIdentification, PsaManualFields } from '../types'
+import { cleanCardField } from './cardLabel'
 
 const SPORT_SUFFIXES = [
   'Football',
@@ -99,8 +100,8 @@ function isFlagshipSet(card: CardIdentification): boolean {
 }
 
 export function formatBrandSet(card: CardIdentification): string {
-  const manufacturer = card.manufacturer.trim()
-  let setName = card.setName.trim()
+  const manufacturer = cleanCardField(card.manufacturer)
+  let setName = cleanCardField(card.setName)
 
   if (card.sportOrCategory !== 'Pokemon' && isFlagshipSet(card)) {
     setName = stripSportSuffix(setName)
@@ -140,7 +141,7 @@ export function formatPsaManualFields(card: CardIdentification): PsaManualFields
   return {
     year: normalizeYear(card.year),
     brandSet: formatBrandSet(card),
-    cardNumber: card.cardNumber.replace(/^#/, '').trim(),
+    cardNumber: cleanCardField(card.cardNumber).replace(/^#/, '').trim(),
     playerVariety: formatPlayerVariety(card),
     serialNumberedTo: printRun ? printRun.replace(/^\//, '') : '',
   }
