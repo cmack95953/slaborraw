@@ -51,6 +51,7 @@ export interface CardIdentification {
   team?: string
   uniformLevel?: 'pro' | 'college' | 'unknown'
   candidateSets?: SetCandidate[]
+  manualVerified?: boolean
 }
 
 export interface SetCandidate {

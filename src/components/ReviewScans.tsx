@@ -16,6 +16,7 @@ export function ReviewScans({
   onCreateLot,
   onAddToCollection,
   onVariant,
+  onEditSet,
 }: {
   cards: QueueCard[]
   onBack: () => void
@@ -25,6 +26,7 @@ export function ReviewScans({
   onCreateLot: () => void
   onAddToCollection: () => void
   onVariant: (id: string) => void
+  onEditSet: (id: string) => void
 }) {
   const [openId, setOpenId] = useState<string | null>(null)
   const items = cards.reduce((sum, card) => sum + card.quantity, 0)
@@ -58,10 +60,13 @@ export function ReviewScans({
                     <p className="truncate font-semibold">{card.status === 'error' ? 'Could not identify' : id?.playerOrPokemon || card.previewName || card.stageLabel || 'Scanning'}</p>
                     <TraitBadges card={id} />
                   </div>
-                  <button type="button" onClick={() => onVariant(card.id)} className="truncate text-left text-xs text-teal-200">
+                  <button type="button" onClick={() => onEditSet(card.id)} className="truncate text-left text-xs text-teal-200">
                     {card.awaitingBack ? 'Flip it — scan the back' : scanHeader(id ?? null)}
                   </button>
-                  <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
+                    <button type="button" onClick={() => onVariant(card.id)} className="text-[10px] font-semibold text-slate-300">Variant</button>
+                  </div>
                 </div>
                 <button type="button" onClick={() => onRemove(card.id)} aria-label="Remove scan" className="h-9 w-9 rounded-full bg-white/5">
                   <X size={16} className="mx-auto" />

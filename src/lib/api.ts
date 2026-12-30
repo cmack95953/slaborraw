@@ -51,6 +51,51 @@ export async function verifyPasscode(passcode: string): Promise<'ok' | 'unauthor
   }
 }
 
+export interface SetSuggestion {
+  label: string
+  year: string
+  manufacturer: string
+  setName: string
+  sport: string
+}
+
+export interface ChecklistHit {
+  cardNumber: string
+  playerOrPokemon: string
+  subsetInsert: string | null
+  parallels: Array<{ label: string; officialParallel: string | null; printRun: string | null; subsetInsert: string | null }>
+}
+
+export async function suggestSets(
+  passcode: string,
+  query: { q: string; sport?: string; player?: string; year?: string },
+): Promise<SetSuggestion[]> {
+  const params = new URLSearchParams()
+  params.set('q', query.q)
+  if (query.sport) params.set('sport', query.sport)
+  if (query.player) params.set('player', query.player)
+  if (query.year) params.set('year', query.year)
+  const response = await fetch(`${API_URL}/sets/suggest?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as { suggestions?: SetSuggestion[] } | null
+  if (!response.ok) throw new ApiError('Set suggestions unavailable', response.status)
+  return data?.suggestions ?? []
+}
+
+export async function suggestChecklistCard(
+  passcode: string,
+  query: { set: string; number: string; sport?: string; player?: string },
+): Promise<ChecklistHit[]> {
+  const params = new URLSearchParams(query as Record<string, string>)
+  const response = await fetch(`${API_URL}/sets/card?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as { cards?: ChecklistHit[] } | null
+  if (!response.ok) return []
+  return data?.cards ?? []
+}
+
 export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps']> {
   const response = await fetch(`${API_URL}/reprice`, {
     method: 'POST',

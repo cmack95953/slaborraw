@@ -4,6 +4,8 @@ import { CardTile } from './components/CardTile'
 import { CollectionPanel } from './components/CollectionPanel'
 import { ManualSearch } from './components/ManualSearch'
 import { ReviewScans } from './components/ReviewScans'
+import { SetEditSheet } from './components/SetEditSheet'
+import type { ChecklistHit, SetSuggestion } from './lib/api'
 import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
@@ -58,6 +60,7 @@ export default function App() {
   const [reviewOpen, setReviewOpen] = useState(false)
   const [searchTarget, setSearchTarget] = useState<string | 'new' | null>(null)
   const [variantId, setVariantId] = useState<string | null>(null)
+  const [setEditId, setSetEditId] = useState<string | null>(null)
   const [undo, setUndo] = useState<{ card: QueueCard; where: 'queue' | 'collection' } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const queueRef = useRef<QueueCard[]>([])
@@ -526,6 +529,69 @@ export default function App() {
 
   const scanCards = queue.filter((card) => card.images.length || card.textOnly || card.analysis)
 
+  async function applyManualSet(
+    id: string,
+    next: { set: SetSuggestion; cardNumber: string; checklist: ChecklistHit | null },
+  ) {
+    const current = queue.find((card) => card.id === id) ?? history.find((card) => card.id === id)
+    const identification = current?.analysis?.identification ?? current?.previewIdentification
+    if (!current || !identification) return
+    const nextId = {
+      ...identification,
+      year: next.set.year || identification.year,
+      manufacturer: next.set.manufacturer || identification.manufacturer,
+      setName: next.set.setName || identification.setName,
+      cardNumber: next.checklist?.cardNumber || next.cardNumber,
+      playerOrPokemon: next.checklist?.playerOrPokemon || identification.playerOrPokemon,
+      subsetInsert: next.checklist?.subsetInsert ?? identification.subsetInsert,
+      variants: next.checklist?.parallels?.length ? next.checklist.parallels : identification.variants,
+      setConfidence: 'high' as const,
+      manualVerified: true,
+      needsBack: false,
+      verificationSources: ['manual'],
+    }
+    const pricedBase = {
+      ...current,
+      previewIdentification: nextId,
+      previewName: nextId.playerOrPokemon,
+      analysis: current.analysis ? { ...current.analysis, identification: nextId } : current.analysis,
+      heldPrice: null,
+      stageLabel: 'Repricing',
+      awaitingBack: false,
+    }
+    setQueue((cards) => cards.map((card) => (card.id === id ? pricedBase : card)))
+    setHistory((cards) => cards.map((card) => (card.id === id ? pricedBase : card)))
+    setSetEditId(null)
+    if (!passcode || demoMode) return
+    try {
+      const comps = await repriceCard(passcode, nextId)
+      const priced = {
+        ...pricedBase,
+        stageLabel: null,
+        analysis: {
+          identification: nextId,
+          psaEntryString: '',
+          psaManual: {
+            year: nextId.year,
+            brandSet: nextId.setName,
+            cardNumber: nextId.cardNumber,
+            playerVariety: nextId.playerOrPokemon,
+            serialNumberedTo: nextId.printRun?.replace(/^\//, '') ?? '',
+          },
+          comps,
+        },
+        previewComps: comps,
+        heldPrice: comps.raw.average,
+        priceUpdatedAt: Date.now(),
+        status: 'done' as const,
+      }
+      setQueue((cards) => cards.map((card) => (card.id === id ? priced : card)))
+      setHistory((cards) => cards.map((card) => (card.id === id ? priced : card)))
+    } catch {
+      flash('Set updated, but pricing failed')
+    }
+  }
+
   async function applyVariant(id: string, variant: CardVariant, isAuto: boolean) {
     const current = queue.find((card) => card.id === id) ?? history.find((card) => card.id === id)
     const identification = current?.analysis?.identification ?? current?.previewIdentification
@@ -612,6 +678,7 @@ export default function App() {
           onQuantity={(id, quantity) => patch(id, { quantity })}
           onSolds={(id) => setPriceTarget({ cardId: id, grade: 'raw' })}
           onVariant={setVariantId}
+          onEditSet={setSetEditId}
         />
       ) : null}
       {reviewOpen ? (
@@ -627,6 +694,7 @@ export default function App() {
           }}
           onAddToCollection={() => void commitScans(null)}
           onVariant={setVariantId}
+          onEditSet={setSetEditId}
         />
       ) : null}
       <ManualSearch
@@ -750,6 +818,7 @@ export default function App() {
           onRemove={() => selected && (history.some((card) => card.id === selected.id) ? removeCollectionCard(selected.id) : removeQueueCard(selected.id))}
           onRetry={() => selected && retryCard(selected.id)}
           onSearch={() => selected && setSearchTarget(selected.id)}
+          onEditSet={() => selected && setSetEditId(selected.id)}
         />
         <VariantPicker
           open={Boolean(variantId)}
@@ -762,6 +831,13 @@ export default function App() {
           grade={priceTarget?.grade ?? null}
           onClose={() => setPriceTarget(null)}
           onCopied={() => flash('Search copied, paste it in')}
+        />
+        <SetEditSheet
+          open={Boolean(setEditId)}
+          passcode={passcode || ''}
+          card={(queue.find((card) => card.id === setEditId) ?? history.find((card) => card.id === setEditId))?.analysis?.identification ?? (queue.find((card) => card.id === setEditId) ?? history.find((card) => card.id === setEditId))?.previewIdentification ?? null}
+          onClose={() => setSetEditId(null)}
+          onConfirm={(next) => setEditId && void applyManualSet(setEditId, next)}
         />
         <SettingsSheet
           open={settingsOpen}

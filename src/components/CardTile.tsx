@@ -63,7 +63,7 @@ export function CardTile({
           </button>
           {analysis ? (
             <p className={`mt-1 text-[10px] font-semibold ${analysis.identification.setConfidence === 'high' ? 'text-emerald-300' : 'text-amber-200'}`}>
-              {analysis.identification.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+              {analysis.identification.manualVerified ? 'Verified (manual)' : analysis.identification.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
             </p>
           ) : null}
           {card.example ? <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-amber-300">Example data</p> : null}

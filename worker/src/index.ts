@@ -4,6 +4,8 @@ import { runPipeline, fetchVariantComps, NeedsBackSignal, NeedsPickSignal, type 
 import { cardQuery } from './prompt'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
+import { rankSets, type SetSuggestion } from './setCatalog'
+import { callGrok, extractJson } from './xai'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -58,11 +60,46 @@ export default {
           ok: true,
           identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
           researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
-          apiVersion: 'set-v5',
+          apiVersion: 'set-v6',
         },
         200,
         cors,
       )
+    }
+
+    if (url.pathname === '/sets/suggest' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const q = (url.searchParams.get('q') || '').trim().slice(0, 80)
+      const sport = (url.searchParams.get('sport') || '').trim().slice(0, 24)
+      const player = (url.searchParams.get('player') || '').trim().slice(0, 60)
+      const year = (url.searchParams.get('year') || '').trim().slice(0, 8)
+      if (q.length < 2) return json({ suggestions: [] }, 200, cors)
+      const cacheKey = `setsuggest:${q.toLowerCase()}|${sport}|${year}`
+      const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
+      if (cached) return json({ suggestions: JSON.parse(cached) }, 200, cors)
+      let suggestions = rankSets(q, { sport, year, player })
+      if (suggestions.length < 3 && env.XAI_API_KEY) {
+        suggestions = await fallbackSets(env, q, sport, year, suggestions)
+      }
+      if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(suggestions), { expirationTtl: 60 * 60 * 24 * 14 })
+      return json({ suggestions }, 200, cors)
+    }
+
+    if (url.pathname === '/sets/card' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const set = (url.searchParams.get('set') || '').trim().slice(0, 80)
+      const number = (url.searchParams.get('number') || '').trim().slice(0, 24)
+      const sport = (url.searchParams.get('sport') || '').trim().slice(0, 24)
+      const player = (url.searchParams.get('player') || '').trim().slice(0, 60)
+      if (!set || !number) return json({ cards: [] }, 200, cors)
+      const cacheKey = `setcard:${set.toLowerCase()}|${number.toLowerCase()}|${player.toLowerCase()}`
+      const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
+      if (cached) return json({ cards: JSON.parse(cached) }, 200, cors)
+      const cards = env.XAI_API_KEY ? await lookupChecklistCard(env, set, number, sport, player) : []
+      if (env.SLABORRAW_KV && cards.length) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(cards), { expirationTtl: 60 * 60 * 24 * 14 })
+      return json({ cards }, 200, cors)
     }
 
     if (url.pathname === '/reprice' && request.method === 'POST') {
@@ -232,6 +269,110 @@ async function writeCache(key: string, analysis: unknown): Promise<void> {
     )
   } catch {
     // Cache is best-effort on the free plan.
+  }
+}
+
+async function fallbackSets(
+  env: Env,
+  q: string,
+  sport: string,
+  year: string,
+  existing: SetSuggestion[],
+): Promise<SetSuggestion[]> {
+  try {
+    const result = await callGrok({
+      apiKey: env.XAI_API_KEY,
+      model: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
+      system: 'Suggest real trading card sets that match the query. Use web search. Return JSON only: {"suggestions":[{"label":"2026 Topps Chrome Football","year":"2026","manufacturer":"Topps","setName":"Chrome","sport":"Football"}]}. Max 6. Do not invent sets.',
+      text: `Query: ${q}\nSport: ${sport || 'unknown'}\nYear guess: ${year || 'unknown'}`,
+      search: true,
+      format: {
+        name: 'set_suggest',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['suggestions'],
+          properties: {
+            suggestions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['label', 'year', 'manufacturer', 'setName', 'sport'],
+                properties: {
+                  label: { type: 'string' },
+                  year: { type: 'string' },
+                  manufacturer: { type: 'string' },
+                  setName: { type: 'string' },
+                  sport: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const parsed = JSON.parse(extractJson(result.text) || '{}') as { suggestions?: SetSuggestion[] }
+    const merged = [...existing]
+    for (const item of parsed.suggestions ?? []) {
+      if (item?.label && !merged.some((row) => row.label === item.label)) merged.push(item)
+    }
+    return merged.slice(0, 8)
+  } catch {
+    return existing
+  }
+}
+
+async function lookupChecklistCard(env: Env, set: string, number: string, sport: string, player: string) {
+  try {
+    const result = await callGrok({
+      apiKey: env.XAI_API_KEY,
+      model: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
+      system: 'Look up this checklist card. Use web search. Return JSON only: {"cards":[{"cardNumber":"4","playerOrPokemon":"Name","subsetInsert":null,"parallels":[{"label":"Orange Refractor /25","officialParallel":"Orange Refractor","printRun":"/25","subsetInsert":null}]}]}. Include the matching player and the official parallels for that set and number.',
+      text: `Set: ${set}\nCard number: ${number}\nSport: ${sport}\nPlayer context: ${player}`,
+      search: true,
+      format: {
+        name: 'set_card',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['cards'],
+          properties: {
+            cards: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['cardNumber', 'playerOrPokemon', 'subsetInsert', 'parallels'],
+                properties: {
+                  cardNumber: { type: 'string' },
+                  playerOrPokemon: { type: 'string' },
+                  subsetInsert: { type: ['string', 'null'] },
+                  parallels: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      required: ['label', 'officialParallel', 'printRun', 'subsetInsert'],
+                      properties: {
+                        label: { type: 'string' },
+                        officialParallel: { type: ['string', 'null'] },
+                        printRun: { type: ['string', 'null'] },
+                        subsetInsert: { type: ['string', 'null'] },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const parsed = JSON.parse(extractJson(result.text) || '{}') as { cards?: unknown[] }
+    return Array.isArray(parsed.cards) ? parsed.cards.slice(0, 4) : []
+  } catch {
+    return []
   }
 }
 

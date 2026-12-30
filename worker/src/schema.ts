@@ -56,6 +56,7 @@ export const cardAnalysisSchema = z.object({
     verificationSources: z.array(z.string()).default([]),
     team: z.string().default(''),
     uniformLevel: z.enum(['pro', 'college', 'unknown']).default('unknown'),
+    manualVerified: z.boolean().default(false),
     candidateSets: z.array(z.object({
       label: z.string(),
       year: z.string(),

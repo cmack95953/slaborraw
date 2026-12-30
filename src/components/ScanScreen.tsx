@@ -39,6 +39,7 @@ export function ScanScreen({
   onRetry,
   backMode,
   onPickSet,
+  onEditSet,
 }: {
   cards: QueueCard[]
   slabMode: boolean
@@ -60,6 +61,7 @@ export function ScanScreen({
   onRetry: (id: string) => void
   backMode: boolean
   onPickSet: (id: string, candidate: import('../types').SetCandidate) => void
+  onEditSet: (id: string) => void
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
@@ -250,6 +252,7 @@ export function ScanScreen({
               onRemove={() => onRemove(current.id)}
               onRetry={() => onRetry(current.id)}
               onPickSet={(candidate) => onPickSet(current.id, candidate)}
+              onEditSet={() => onEditSet(current.id)}
               onCondition={(condition) => onCondition(current.id, condition)}
               onGraded={() => onGraded(current.id)}
               onQuantity={(quantity) => onQuantity(current.id, quantity)}
@@ -286,6 +289,7 @@ function ScanResult({
   onVariant,
   onRetry,
   onPickSet,
+  onEditSet,
 }: {
   card: QueueCard
   fastMode: boolean
@@ -293,6 +297,7 @@ function ScanResult({
   onRemove: () => void
   onRetry: () => void
   onPickSet: (candidate: import('../types').SetCandidate) => void
+  onEditSet: () => void
   onCondition: (condition: RawCondition) => void
   onGraded: () => void
   onQuantity: (quantity: number) => void
@@ -387,10 +392,11 @@ function ScanResult({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
-          <button type="button" onClick={onVariant} className="truncate text-left text-xs text-teal-200">{header}</button>
+          <button type="button" onClick={onEditSet} className="truncate text-left text-xs text-teal-200">{header}</button>
           <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${id?.setConfidence === 'high' ? 'bg-emerald-400/15 text-emerald-200' : 'bg-amber-400/15 text-amber-100'}`}>
-            {id?.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+            {id?.manualVerified ? 'Verified (manual)' : id?.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
           </span>
+          <button type="button" onClick={onVariant} className="shrink-0 text-[10px] font-semibold text-slate-300">Variant</button>
           <div className="flex gap-1">
             <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
             <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>

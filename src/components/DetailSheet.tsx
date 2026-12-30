@@ -25,6 +25,7 @@ export function DetailSheet({
   onVariant,
   onRetry,
   onSearch,
+  onEditSet,
 }: {
   card: QueueCard | null
   settings: RoiSettings
@@ -38,6 +39,7 @@ export function DetailSheet({
   onVariant?: () => void
   onRetry?: () => void
   onSearch?: () => void
+  onEditSet?: () => void
 }) {
   const analysis = card?.analysis ?? null
   const roi = analysis ? computeRoi(analysis, settings) : null
@@ -91,6 +93,14 @@ export function DetailSheet({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {analysis ? (
+        <button type="button" onClick={onEditSet} className="mb-2 block text-left text-sm text-teal-200">
+          {analysis.identification.year} {analysis.identification.setName} #{analysis.identification.cardNumber || '—'}
+          <span className="ml-2 text-[10px] font-semibold text-amber-100">
+            {analysis.identification.manualVerified ? 'Verified (manual)' : analysis.identification.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+          </span>
+        </button>
       ) : null}
       {analysis ? (
         <button type="button" onClick={onVariant} className="mb-3 flex items-center gap-2 text-sm text-teal-200">
