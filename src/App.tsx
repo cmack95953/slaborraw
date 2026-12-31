@@ -13,7 +13,7 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, fetchSetParallels, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
+import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, fetchSetParallelDetails, fetchSetParallels, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
 import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
 import { DEMO_ANALYSES } from './lib/demoData'
 import { isNativeApp } from './lib/native'
@@ -79,6 +79,17 @@ export default function App() {
   const [variantOptions, setVariantOptions] = useState<CardVariant[]>([])
   const [variantLoading, setVariantLoading] = useState(false)
   const [setEditId, setSetEditId] = useState<string | null>(null)
+  const [setEditMode, setSetEditMode] = useState<'full' | 'set'>('full')
+  const [pricingDebugOpen, setPricingDebugOpen] = useState(false)
+  const [lockedSet, setLockedSet] = useState<{ year: string; manufacturer: string; setName: string; sport: string; label: string } | null>(() => {
+    try {
+      const raw = localStorage.getItem('slaborraw.setLock')
+      return raw ? JSON.parse(raw) as { year: string; manufacturer: string; setName: string; sport: string; label: string } : null
+    } catch {
+      return null
+    }
+  })
+  const [setLockOpen, setSetLockOpen] = useState(false)
   const [ebayCardId, setEbayCardId] = useState<string | null>(null)
   const [ebayLabel, setEbayLabel] = useState('Not connected')
   const [scanHint, setScanHint] = useState<string | null>(null)
@@ -175,10 +186,6 @@ export default function App() {
     const card = queue.find((item) => item.id === variantId) ?? history.find((item) => item.id === variantId)
     const identification = card?.analysis?.identification ?? card?.previewIdentification
     if (!identification) return
-    if (identification.variants?.length && identification.variants.length > 2) {
-      setVariantOptions(identification.variants)
-      return
-    }
     const local = catalogParallels({
       year: identification.year,
       manufacturer: identification.manufacturer,
@@ -186,18 +193,19 @@ export default function App() {
       sport: identification.sportOrCategory,
     }) ?? genericParallels()
     if (!passcode || demoMode) {
-      setVariantOptions(identification.variants?.length ? identification.variants : local)
+      setVariantOptions(local.length > (identification.variants?.length ?? 0) ? local : (identification.variants?.length ? identification.variants : local))
       return
     }
     let cancelled = false
     setVariantLoading(true)
-    void fetchSetParallels(passcode, {
+    void fetchSetParallelDetails(passcode, {
       year: identification.year,
       manufacturer: identification.manufacturer,
       set: identification.setName,
       sport: identification.sportOrCategory,
-    }).then((parallels) => {
+    }).then(({ parallels, source }) => {
       if (cancelled) return
+      if (source) localStorage.setItem('slaborraw.parallelSource', source)
       const next = parallels.length ? parallels : local
       setVariantOptions(next)
       const nextId = { ...identification, variants: next }
@@ -241,7 +249,8 @@ export default function App() {
           images,
           textOverride: card.textOverride || undefined,
           textOnly: card.textOnly || undefined,
-          cacheKey,
+          cacheKey: lockedSet ? `${cacheKey}|lock:${lockedSet.label}` : cacheKey,
+          lockedSet: lockedSet ?? undefined,
         },
         {
           onStage: (stage, label) => patch(card.id, { stage, stageLabel: label }),
@@ -708,15 +717,18 @@ export default function App() {
     const current = queue.find((card) => card.id === id) ?? history.find((card) => card.id === id)
     const identification = current?.analysis?.identification ?? current?.previewIdentification
     if (!current || !identification) return
+    const setOnly = setEditMode === 'set'
     const nextId = {
       ...identification,
       year: next.set.year || identification.year,
       manufacturer: next.set.manufacturer || identification.manufacturer,
       setName: next.set.setName || identification.setName,
-      cardNumber: next.checklist?.cardNumber || next.cardNumber,
-      playerOrPokemon: next.checklist?.playerOrPokemon || identification.playerOrPokemon,
-      subsetInsert: next.checklist?.subsetInsert ?? identification.subsetInsert,
-      variants: next.checklist?.parallels?.length ? next.checklist.parallels : identification.variants,
+      cardNumber: setOnly ? identification.cardNumber : (next.checklist?.cardNumber || next.cardNumber),
+      playerOrPokemon: setOnly ? identification.playerOrPokemon : (next.checklist?.playerOrPokemon || identification.playerOrPokemon),
+      subsetInsert: setOnly ? identification.subsetInsert : (next.checklist?.subsetInsert ?? identification.subsetInsert),
+      officialParallel: identification.officialParallel,
+      printRun: identification.printRun,
+      variants: setOnly ? identification.variants : (next.checklist?.parallels?.length ? next.checklist.parallels : identification.variants),
       setConfidence: 'high' as const,
       confidence: 'high' as const,
       manualVerified: true,
@@ -724,6 +736,19 @@ export default function App() {
       verificationSources: ['manual'],
     }
     await repriceIdentity(id, correctCardYear(nextId), current)
+    if (passcode && !demoMode) {
+      const parallels = await fetchSetParallels(passcode, {
+        year: nextId.year,
+        manufacturer: nextId.manufacturer,
+        set: nextId.setName,
+        sport: nextId.sportOrCategory,
+      }).catch(() => [])
+      if (parallels.length) {
+        const kept = parallels.some((item) => item.officialParallel === nextId.officialParallel && item.printRun === nextId.printRun)
+        const refreshed = { ...nextId, variants: parallels, officialParallel: kept ? nextId.officialParallel : nextId.officialParallel, printRun: kept ? nextId.printRun : nextId.printRun }
+        setQueue((cards) => cards.map((card) => card.id === id ? { ...card, previewIdentification: refreshed, analysis: card.analysis ? { ...card.analysis, identification: refreshed } : card.analysis } : card))
+      }
+    }
     setSetEditId(null)
   }
 
@@ -1086,7 +1111,14 @@ export default function App() {
           onQuantity={(id, quantity) => patch(id, { quantity })}
           onSolds={(id) => setPriceTarget({ cardId: id, grade: 'raw' })}
           onVariant={setVariantId}
-          onEditSet={setSetEditId}
+          onEditSet={(id) => { setSetEditMode('set'); setSetEditId(id) }}
+          onPricingDebug={() => setPricingDebugOpen(true)}
+          lockedSetLabel={lockedSet?.label ?? null}
+          onSetLock={() => setSetLockOpen(true)}
+          onUnlockSet={() => {
+            setLockedSet(null)
+            localStorage.removeItem('slaborraw.setLock')
+          }}
           hint={scanHint}
         />
       ) : null}
@@ -1103,7 +1135,7 @@ export default function App() {
           }}
           onAddToCollection={() => void commitScans(null)}
           onVariant={setVariantId}
-          onEditSet={setSetEditId}
+          onEditSet={(id) => { setSetEditMode('set'); setSetEditId(id) }}
           onPickSet={(id, candidate) => void pickCandidate(id, candidate)}
           onConfirmBack={(id) => {
             setReviewOpen(false)
@@ -1272,7 +1304,7 @@ export default function App() {
           onRemove={() => selected && (history.some((card) => card.id === selected.id) ? removeCollectionCard(selected.id) : removeQueueCard(selected.id))}
           onRetry={() => selected && retryCard(selected.id)}
           onSearch={() => selected && setSearchTarget(selected.id)}
-          onEditSet={() => selected && setSetEditId(selected.id)}
+          onEditSet={() => selected && (setSetEditMode('set'), setSetEditId(selected.id))}
           onPregrade={() => selected && void startPregrade(selected.id)}
           onListEbay={() => selected && setEbayCardId(selected.id)}
           pregrading={Boolean(selected?.pregradePending)}
@@ -1293,12 +1325,43 @@ export default function App() {
           onCopied={() => flash('Search copied, paste it in')}
         />
         <SetEditSheet
+          open={setLockOpen}
+          passcode={passcode || ''}
+          card={{ year: '', manufacturer: '', setName: '', cardNumber: '', playerOrPokemon: '', sportOrCategory: 'Football' } as CardIdentification}
+          setOnly
+          onClose={() => setSetLockOpen(false)}
+          onConfirm={(next) => {
+            const lock = {
+              year: next.set.year,
+              manufacturer: next.set.manufacturer,
+              setName: next.set.setName,
+              sport: next.set.sport,
+              label: [next.set.year, next.set.manufacturer, next.set.setName, next.set.sport === 'Football' && !/football/i.test(next.set.setName) ? 'Football' : ''].filter(Boolean).join(' '),
+            }
+            setLockedSet(lock)
+            localStorage.setItem('slaborraw.setLock', JSON.stringify(lock))
+            setSetLockOpen(false)
+          }}
+        />
+        <SetEditSheet
           open={Boolean(setEditId)}
           passcode={passcode || ''}
           card={(queue.find((card) => card.id === setEditId) ?? history.find((card) => card.id === setEditId))?.analysis?.identification ?? (queue.find((card) => card.id === setEditId) ?? history.find((card) => card.id === setEditId))?.previewIdentification ?? null}
           onClose={() => setSetEditId(null)}
+          setOnly={setEditMode === 'set'}
           onConfirm={(next) => setEditId && void applyManualSet(setEditId, next)}
         />
+        {pricingDebugOpen ? (
+          <div className="fixed inset-0 z-50 flex items-end bg-black/60" onClick={() => setPricingDebugOpen(false)}>
+            <div className="max-h-[70dvh] w-full overflow-y-auto rounded-t-[28px] bg-[#0f172a] px-4 pb-6 pt-4 text-xs text-slate-200 safe-bottom" onClick={(event) => event.stopPropagation()}>
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white">Pricing debug</h2>
+                <button type="button" onClick={() => setPricingDebugOpen(false)}>Close</button>
+              </div>
+              <PricingDebugBody />
+            </div>
+          </div>
+        ) : null}
         <EbayListSheet
           card={[...queue, ...history].find((card) => card.id === ebayCardId) ?? null}
           passcode={passcode || ''}
@@ -1359,6 +1422,29 @@ function manualSearchInitial(
     player: id.playerOrPokemon,
     cardNumber: id.cardNumber,
   }
+}
+
+function PricingDebugBody() {
+  const [debug, setDebug] = useState<import('./lib/deviceSold').PricingDebug | null>(null)
+  useEffect(() => {
+    void import('./lib/deviceSold').then((mod) => setDebug(mod.readPricingDebug()))
+  }, [])
+  if (!debug) return <p>No device pricing run yet. The Worker fallback runs when the phone fetch fails or keeps no sales.</p>
+  return (
+    <div className="space-y-3">
+      <p>Source: {debug.source}</p>
+      <p>Checklist: {localStorage.getItem('slaborraw.parallelSource') || '—'}</p>
+      {debug.grades.map((grade) => (
+        <div key={grade.grade}>
+          <p className="font-semibold text-white">{grade.grade}</p>
+          <p className="break-all">{grade.url}</p>
+          <p>HTTP {grade.status ?? '—'} · parsed {grade.parsed} · kept {grade.kept.length}{grade.error ? ` · ${grade.error}` : ''}</p>
+          {grade.kept.map((sale) => <p key={sale.title}>kept: {sale.title} ${sale.price}</p>)}
+          {grade.rejected.slice(0, 8).map((sale) => <p key={`${sale.title}-${sale.reason}`}>rejected: {sale.title} ({sale.reason})</p>)}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function newCard(image: string, awaitingBack: boolean): QueueCard {

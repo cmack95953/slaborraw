@@ -14,10 +14,25 @@ export function scanHeader(card: {
 } | null): string {
   if (!card) return 'Looking up card'
   const number = cleanCardField(card.cardNumber)
-  const setName = cleanCardField(card.setName)
   const parallel = cleanCardField(card.officialParallel) || 'Base'
-  const left = [number ? `#${number}` : '', setName].filter(Boolean).join(' ')
-  return `${left || 'Card details pending'} · ${parallel}${card.isAuto ? ' Auto' : ''}`
+  const left = number ? `#${number}` : 'Card details pending'
+  return `${left} · ${parallel}${card.isAuto ? ' Auto' : ''}`
+}
+
+export function fullSetName(card: {
+  year?: string | null
+  manufacturer?: string | null
+  setName?: string | null
+  sportOrCategory?: string | null
+} | null): string {
+  if (!card) return ''
+  const year = cleanCardField(card.year)
+  const manufacturer = cleanCardField(card.manufacturer)
+  const setName = cleanCardField(card.setName)
+  const sport = cleanCardField(card.sportOrCategory)
+  const set = [manufacturer, setName].filter(Boolean).join(' ')
+  const withSport = sport && sport !== 'Other' && !set.toLowerCase().includes(sport.toLowerCase()) ? `${set} ${sport}` : set
+  return [year, withSport].filter(Boolean).join(' ')
 }
 
 export function needsSetCheck(card: {

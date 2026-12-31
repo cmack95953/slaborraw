@@ -74,5 +74,39 @@ describe('sold comps', () => {
       sportOrCategory: 'Football',
       isRookie: true,
     })).toMatchObject({ year: '2026', isRookie: false })
+    expect(correctCardYear({
+      year: '2025',
+      manufacturer: 'Topps',
+      setName: 'Chrome',
+      cardNumber: '100',
+      playerOrPokemon: 'Amon-Ra St. Brown',
+      sportOrCategory: 'Football',
+    })).toMatchObject({ year: '2026' })
+    expect(correctCardYear({
+      year: '2026',
+      manufacturer: 'Topps',
+      setName: 'Chrome',
+      cardNumber: '98',
+      playerOrPokemon: 'Amon-Ra St. Brown',
+      sportOrCategory: 'Football',
+    })).toMatchObject({ year: '2025' })
+  })
+
+  it('parses current eBay s-card sold markup', async () => {
+    const { readFileSync } = await import('node:fs')
+    const html = readFileSync(new URL('./ebaySoldFixture.html', import.meta.url), 'utf8')
+    const sales = parseEbaySoldHtml(html)
+    expect(sales.some((sale) => sale.title.includes('Blue Refractor') && sale.price === 2.25 && sale.url === 'https://www.ebay.com/itm/256789012345')).toBe(true)
+    const blue = {
+      year: '2026',
+      manufacturer: 'Topps',
+      setName: 'Chrome',
+      playerOrPokemon: 'Amon-Ra St. Brown',
+      cardNumber: '100',
+      officialParallel: 'Blue Refractor',
+      printRun: '/150',
+    }
+    expect(saleMatchesCard('2026 Topps Chrome Amon-Ra St. Brown Blue Ref #100', blue)).toBe(true)
+    expect(saleMatchesCard('2026 Topps Chrome Amon-Ra St. Brown #100', blue)).toBe(false)
   })
 })

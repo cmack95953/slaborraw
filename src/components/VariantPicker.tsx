@@ -98,7 +98,10 @@ export function VariantPicker({
           </div>
           <button
             type="button"
-            onClick={() => setOtherOpen((value) => !value)}
+            onClick={() => {
+              setOtherOpen(true)
+              window.setTimeout(() => document.getElementById('other-variant-name')?.focus(), 30)
+            }}
             className="mt-2 h-11 w-full rounded-2xl border border-white/15 text-sm font-semibold text-white"
           >
             Other…
@@ -106,6 +109,7 @@ export function VariantPicker({
           {otherOpen ? (
             <div className="mt-2 space-y-2">
               <input
+                id="other-variant-name"
                 value={otherName}
                 onChange={(event) => setOtherName(event.target.value)}
                 placeholder="Variant name"

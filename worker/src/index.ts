@@ -7,7 +7,7 @@ import { rankSets, sportsNamedInQuery, type SetSuggestion } from './setCatalog'
 import { lookupCardImage } from './cardImage'
 import { recentSales, searchCards } from './cardSearch'
 import { lookupCert } from './certLookup'
-import { lookupSetParallels } from './setParallels'
+import { lookupSetParallelDetails } from './setParallels'
 import { callGrok, extractJson } from './xai'
 import { friendlyXaiError, looksLikeRawProviderError } from './xaiError'
 import { runPregrade } from './pregrade'
@@ -244,13 +244,13 @@ export default {
     if (url.pathname === '/sets/parallels' && request.method === 'GET') {
       const auth = await authorize(request, env)
       if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
-      const parallels = await lookupSetParallels({
+      const lookup = await lookupSetParallelDetails({
         year: (url.searchParams.get('year') || '').trim().slice(0, 8),
         manufacturer: (url.searchParams.get('manufacturer') || '').trim().slice(0, 40),
         setName: (url.searchParams.get('set') || '').trim().slice(0, 80),
         sport: (url.searchParams.get('sport') || '').trim().slice(0, 24),
       }, env)
-      return json({ parallels }, 200, cors)
+      return json({ parallels: lookup.parallels, source: lookup.source }, 200, cors)
     }
 
     if (url.pathname === '/sets/card' && request.method === 'GET') {
@@ -312,9 +312,9 @@ export default {
         return json({ error: 'Invalid analyze payload' }, 400, cors)
       }
 
-      const { images, textOverride, textOnly } = parsed.data
+      const { images, textOverride, textOnly, lockedSet } = parsed.data
       const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? `v8:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
+        ? `v9:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
         : ''
 
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {
@@ -350,6 +350,7 @@ export default {
         kv: env.SLABORRAW_KV,
         searchBudget: { left: 3 },
         ebay: env,
+        lockedSet,
       }
 
       if (!wantsStream) {

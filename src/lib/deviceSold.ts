@@ -7,7 +7,7 @@ import {
   ebaySoldSearchUrl,
   listingUrlAllowed,
   parseEbaySoldHtml,
-  saleMatchesCard,
+  saleRejectReason,
   soldQuery,
   type SoldSale,
 } from '../../worker/src/soldComps'
@@ -17,8 +17,29 @@ const MOBILE_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Ap
 
 type Grade = 'raw' | 'psa9' | 'psa10'
 
+export interface PricingDebugGrade {
+  grade: Grade
+  url: string
+  status: number | null
+  parsed: number
+  kept: Array<{ title: string; price: number }>
+  rejected: Array<{ title: string; reason: string }>
+  error?: string
+}
+
+export interface PricingDebug {
+  source: string
+  grades: PricingDebugGrade[]
+}
+
+let lastDebug: PricingDebug | null = null
+
+export function readPricingDebug(): PricingDebug | null {
+  return lastDebug
+}
+
 function cacheKey(card: CardIdentification, grade: Grade): string {
-  return `sold:device:${grade}:${soldQuery(card, grade)}`.toLowerCase()
+  return `sold:device:v2:${grade}:${soldQuery(card, grade)}`.toLowerCase()
 }
 
 function readCache(key: string): SoldSale[] | null {
@@ -38,47 +59,72 @@ function writeCache(key: string, sales: SoldSale[]) {
   localStorage.setItem(key, JSON.stringify({ at: Date.now(), sales }))
 }
 
-async function fetchGrade(card: CardIdentification, grade: Grade): Promise<SoldSale[] | null> {
-  const key = cacheKey(card, grade)
-  const cached = readCache(key)
-  if (cached) return cached
-  const response = await CapacitorHttp.get({
-    url: ebaySoldSearchUrl(soldQuery(card, grade)),
-    headers: {
-      'User-Agent': MOBILE_SAFARI,
-      Accept: 'text/html,application/xhtml+xml',
-      'Accept-Language': 'en-US,en;q=0.9',
-    },
-    responseType: 'text',
-  })
-  const html = typeof response.data === 'string' ? response.data : ''
-  if (ebayPageBlocked(response.status, html)) return null
-  const sales = parseEbaySoldHtml(html).filter((sale) => listingUrlAllowed(sale.url, sale.platform) && saleMatchesCard(sale.title, card, grade))
-  writeCache(key, sales)
-  return sales
+async function fetchGrade(card: CardIdentification, grade: Grade): Promise<{ sales: SoldSale[] | null; debug: PricingDebugGrade }> {
+  const url = ebaySoldSearchUrl(soldQuery(card, grade))
+  const debug: PricingDebugGrade = { grade, url, status: null, parsed: 0, kept: [], rejected: [] }
+  const cached = readCache(cacheKey(card, grade))
+  if (cached) {
+    debug.kept = cached.map((sale) => ({ title: sale.title, price: sale.price }))
+    debug.parsed = cached.length
+    return { sales: cached, debug }
+  }
+  try {
+    const response = await CapacitorHttp.get({
+      url,
+      headers: {
+        'User-Agent': MOBILE_SAFARI,
+        Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      responseType: 'text',
+    })
+    debug.status = response.status
+    const html = typeof response.data === 'string' ? response.data : JSON.stringify(response.data ?? '')
+    if (ebayPageBlocked(response.status, html)) {
+      debug.error = 'blocked or challenged'
+      return { sales: null, debug }
+    }
+    const parsed = parseEbaySoldHtml(html)
+    debug.parsed = parsed.length
+    const kept: SoldSale[] = []
+    for (const sale of parsed) {
+      if (!listingUrlAllowed(sale.url, sale.platform)) {
+        debug.rejected.push({ title: sale.title, reason: 'url' })
+        continue
+      }
+      const reason = saleRejectReason(sale.title, card, grade)
+      if (reason) debug.rejected.push({ title: sale.title, reason })
+      else {
+        kept.push(sale)
+        debug.kept.push({ title: sale.title, price: sale.price })
+      }
+    }
+    writeCache(cacheKey(card, grade), kept)
+    return { sales: kept, debug }
+  } catch (error) {
+    debug.error = error instanceof Error ? error.message : 'fetch failed'
+    return { sales: null, debug }
+  }
 }
 
 export async function priceOnDevice(card: CardIdentification): Promise<(CardAnalysis['comps'] & { sales: SoldSale[]; source: string }) | null> {
   if (!isNativeApp()) return null
-  try {
-    const [rawSales, psa9Sales, psa10Sales] = await Promise.all([
-      fetchGrade(card, 'raw'),
-      fetchGrade(card, 'psa9'),
-      fetchGrade(card, 'psa10'),
-    ])
-    if (!rawSales || !psa9Sales || !psa10Sales) return null
-    const raw = compFromSales(rawSales)
-    return {
-      raw,
-      psa9: compFromSales(psa9Sales),
-      psa10: compFromSales(psa10Sales),
-      confidence: raw.saleCount >= 2 ? 'high' : raw.saleCount === 1 ? 'medium' : 'low',
-      sourceUrls: [...rawSales, ...psa9Sales, ...psa10Sales].map((sale) => sale.url).slice(0, 12),
-      marketNotes: raw.saleCount ? ['eBay sold'] : ['No sales found'],
-      sales: rawSales,
-      source: 'eBay sold',
-    }
-  } catch {
-    return null
+  const grades = await Promise.all([fetchGrade(card, 'raw'), fetchGrade(card, 'psa9'), fetchGrade(card, 'psa10')])
+  lastDebug = { source: 'device', grades: grades.map((item) => item.debug) }
+  if (grades.some((item) => item.sales == null)) return null
+  const rawSales = grades[0].sales ?? []
+  const psa9Sales = grades[1].sales ?? []
+  const psa10Sales = grades[2].sales ?? []
+  if (!rawSales.length && !psa9Sales.length && !psa10Sales.length) return null
+  const raw = compFromSales(rawSales)
+  return {
+    raw,
+    psa9: compFromSales(psa9Sales),
+    psa10: compFromSales(psa10Sales),
+    confidence: raw.saleCount >= 2 ? 'high' : raw.saleCount === 1 ? 'medium' : 'low',
+    sourceUrls: [...rawSales, ...psa9Sales, ...psa10Sales].map((sale) => sale.url).slice(0, 12),
+    marketNotes: raw.saleCount ? ['eBay sold'] : ['No sales found'],
+    sales: rawSales,
+    source: 'eBay sold',
   }
 }

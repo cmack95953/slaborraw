@@ -4,6 +4,7 @@ import { computeRoi, formatMoney } from '../lib/roi'
 import { verifyLinks, type SaleGrade } from '../lib/searchLinks'
 import { computeVerdict } from '../lib/verdict'
 import { heldGradeLabel, priceForHolding } from '../lib/collection'
+import { fullSetName } from '../lib/cardLabel'
 import { updatedLabel } from '../lib/relativeTime'
 import type { HoldingKind, QueueCard, RoiSettings } from '../types'
 import { psaPriceNote } from '../lib/compNote'
@@ -105,12 +106,21 @@ export function DetailSheet({
         </div>
       ) : null}
       {analysis ? (
-        <button type="button" onClick={onEditSet} className="mb-2 block text-left text-sm text-teal-200">
-          {analysis.identification.year} {analysis.identification.setName} #{analysis.identification.cardNumber || '—'}
-          <span className="ml-2 text-[10px] font-semibold text-amber-100">
-            {analysis.identification.manualVerified ? 'Verified (manual)' : analysis.identification.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
-          </span>
-        </button>
+        <>
+          <button type="button" onClick={onEditSet} className="mb-1 flex max-w-full items-center gap-1 text-left text-sm text-teal-200">
+            <span className="truncate">{fullSetName(analysis.identification)}</span>
+            <span aria-hidden="true" className="shrink-0 text-slate-400">›</span>
+          </button>
+          <p className="mb-2 text-sm text-slate-300">
+            {analysis.identification.playerOrPokemon}
+          </p>
+          <p className="mb-2 text-left text-sm text-teal-200">
+            #{analysis.identification.cardNumber || '—'} · {analysis.identification.officialParallel || 'Base'}
+            <span className="ml-2 text-[10px] font-semibold text-amber-100">
+              {analysis.identification.manualVerified ? 'Verified (manual)' : analysis.identification.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
+            </span>
+          </p>
+        </>
       ) : null}
       {analysis ? (
         <button type="button" onClick={onVariant} className="mb-3 flex items-center gap-2 text-sm text-teal-200">

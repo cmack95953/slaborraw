@@ -171,6 +171,14 @@ export async function fetchSetParallels(
   passcode: string,
   query: { year?: string; manufacturer?: string; set?: string; sport?: string },
 ): Promise<import('../types').CardVariant[]> {
+  const result = await fetchSetParallelDetails(passcode, query)
+  return result.parallels
+}
+
+export async function fetchSetParallelDetails(
+  passcode: string,
+  query: { year?: string; manufacturer?: string; set?: string; sport?: string },
+): Promise<{ parallels: import('../types').CardVariant[]; source: string | null }> {
   const params = new URLSearchParams()
   if (query.year) params.set('year', query.year)
   if (query.manufacturer) params.set('manufacturer', query.manufacturer)
@@ -179,9 +187,9 @@ export async function fetchSetParallels(
   const response = await fetch(`${API_URL}/sets/parallels?${params.toString()}`, {
     headers: { [PASSCODE_HEADER]: passcode },
   })
-  const data = (await response.json().catch(() => null)) as { parallels?: import('../types').CardVariant[] } | null
-  if (!response.ok) return []
-  return data?.parallels ?? []
+  const data = (await response.json().catch(() => null)) as { parallels?: import('../types').CardVariant[]; source?: string } | null
+  if (!response.ok) return { parallels: [], source: null }
+  return { parallels: data?.parallels ?? [], source: data?.source ?? null }
 }
 
 export async function suggestChecklistCard(
@@ -258,9 +266,10 @@ export async function publishEbayListing(passcode: string, syncKey: string, list
 }
 
 export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps'] & { sales?: RecentSale[]; source?: string }> {
-  const { priceOnDevice } = await import('./deviceSold')
+  const { priceOnDevice, readPricingDebug } = await import('./deviceSold')
   const device = await priceOnDevice(identification)
   if (device) return device
+  void readPricingDebug
   const response = await fetch(`${API_URL}/reprice`, {
     method: 'POST',
     headers: {

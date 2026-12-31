@@ -8,12 +8,14 @@ export function SetEditSheet({
   card,
   onClose,
   onConfirm,
+  setOnly = false,
 }: {
   open: boolean
   passcode: string
   card: CardIdentification | null
   onClose: () => void
   onConfirm: (next: { set: SetSuggestion; cardNumber: string; checklist: ChecklistHit | null }) => void
+  setOnly?: boolean
 }) {
   const setRef = useRef<HTMLInputElement>(null)
   const [setQuery, setSetQuery] = useState('')
@@ -81,11 +83,11 @@ export function SetEditSheet({
             setName: setQuery.trim() || card.setName,
             sport: card.sportOrCategory,
           }
-          if (!set.setName || !cardNumber.trim()) return
-          onConfirm({ set, cardNumber: cardNumber.trim(), checklist })
+          if (!set.setName || (!setOnly && !cardNumber.trim())) return
+          onConfirm({ set, cardNumber: setOnly ? (card.cardNumber || '') : cardNumber.trim(), checklist: setOnly ? null : checklist })
         }}
       >
-        <h2 className="text-base font-semibold text-white">Fix set and card #</h2>
+        <h2 className="text-base font-semibold text-white">{setOnly ? 'Change set' : 'Fix set and card #'}</h2>
         <label className="mt-3 block text-sm text-slate-300">
           Set
           <input
@@ -113,7 +115,7 @@ export function SetEditSheet({
             </button>
           ))}
         </div>
-        <label className="mt-3 block text-sm text-slate-300">
+        {setOnly ? null : <label className="mt-3 block text-sm text-slate-300">
           Card #
           <input
             value={cardNumber}
@@ -123,8 +125,8 @@ export function SetEditSheet({
             }}
             className="mt-1 h-12 w-full rounded-2xl border border-white/10 bg-[#1e293b] px-3 text-white"
           />
-        </label>
-        <div className="mt-2 flex flex-wrap gap-2">
+        </label>}
+        {setOnly ? null : <div className="mt-2 flex flex-wrap gap-2">
           {hits.map((hit) => (
             <button
               key={`${hit.cardNumber}-${hit.playerOrPokemon}-${hit.subsetInsert ?? ''}`}
@@ -135,7 +137,7 @@ export function SetEditSheet({
               #{hit.cardNumber} {hit.playerOrPokemon}{hit.subsetInsert ? ` · ${hit.subsetInsert}` : ''}
             </button>
           ))}
-        </div>
+        </div>}
         <button type="submit" className="mt-4 h-12 w-full rounded-2xl bg-teal-300 text-sm font-semibold text-slate-950">
           Use this set
         </button>

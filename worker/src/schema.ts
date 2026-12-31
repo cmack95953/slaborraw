@@ -93,6 +93,13 @@ export const analyzeRequestSchema = z.object({
   textOverride: z.string().max(2000).optional(),
   textOnly: z.string().max(4000).optional(),
   cacheKey: z.string().max(128).optional(),
+  lockedSet: z.object({
+    year: z.string().max(8),
+    manufacturer: z.string().max(40),
+    setName: z.string().max(80),
+    sport: z.string().max(24),
+    label: z.string().max(80),
+  }).optional(),
 })
 
 const PRICE_COMP_JSON_SCHEMA = {
