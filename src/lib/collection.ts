@@ -17,14 +17,7 @@ export function heldGradeLabel(card: QueueCard): string {
 }
 
 export function priceForHolding(card: QueueCard): number | null {
-  if (card.heldPrice != null) return card.heldPrice
-  const comps = card.analysis?.comps
-  if (!comps) return null
-  if (card.holdingKind === 'psa10') return comps.psa10.average
-  if (card.holdingKind === 'psa9') return comps.psa9.average
-  if (card.holdingKind === 'raw') return comps.raw.average
-  if (card.holdingKind === 'psa8' || card.holdingKind === 'other') return card.heldPrice
-  return null
+  return marketPrice(card)
 }
 
 export function holdingFromIdentification(card: QueueCard): { holdingKind: QueueCard['holdingKind']; holdingLabel: string } {
@@ -56,11 +49,29 @@ export function withCollectionDefaults(card: QueueCard): QueueCard {
   }
 }
 
+export function soldComp(card: QueueCard) {
+  if (card.holdingKind === 'psa10') return card.analysis?.comps.psa10 ?? null
+  if (card.holdingKind === 'psa9') return card.analysis?.comps.psa9 ?? null
+  return card.analysis?.comps.raw ?? card.previewComps?.raw ?? null
+}
+
 export function marketPrice(card: QueueCard): number | null {
-  if (card.analysis?.identification.slabbed || card.holdingKind !== 'raw') {
-    return priceForHolding(card) ?? card.heldPrice
-  }
-  return card.analysis?.comps.raw.average ?? card.previewComps?.raw?.average ?? card.heldPrice
+  if (card.pricePending) return null
+  const comp = soldComp(card)
+  if (!comp || comp.sourceTag !== 'exact' || comp.average == null || comp.saleCount < 1) return null
+  return comp.average
+}
+
+export function priceSourceLabel(card: QueueCard): string {
+  if (card.pricePending) return 'Looking up…'
+  const comp = soldComp(card)
+  if (!comp || comp.average == null || comp.saleCount < 1) return 'No sales found'
+  const avg = comp.average.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
+  return `eBay sold · ${comp.saleCount} sale${comp.saleCount === 1 ? '' : 's'} · avg ${avg}`
+}
+
+export function cardsWithoutSales(cards: QueueCard[]): number {
+  return cards.filter((card) => !card.pricePending && marketPrice(card) == null && (card.analysis || card.previewIdentification)).length
 }
 
 export const CONDITION_LABELS: Record<QueueCard['condition'], string> = {

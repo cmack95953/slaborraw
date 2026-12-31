@@ -32,6 +32,7 @@ import { computeVerdict } from './lib/verdict'
 import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings } from './lib/storage'
 import type { CardAnalysis, CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 import { catalogParallels, genericParallels } from '../worker/src/parallelCatalog'
+import { correctCardYear } from '../worker/src/cardYear'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const PriceSheet = lazy(() => import('./components/PriceSheet').then((mod) => ({ default: mod.PriceSheet })))
@@ -264,7 +265,8 @@ export default function App() {
             },
           }
         : analysis
-      const finished = { ...card, status: 'done' as const, analysis: confirmed, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: confirmed.identification.playerOrPokemon, previewIdentification: confirmed.identification }
+      const identified = { ...confirmed, identification: correctCardYear(confirmed.identification) }
+      const finished = { ...card, images: card.images, stockImage: card.images.length ? false : card.stockImage, status: 'done' as const, analysis: identified, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: identified.identification.playerOrPokemon, previewIdentification: identified.identification, pricePending: false }
       patch(card.id, finished)
       if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
     } catch (error) {
@@ -586,7 +588,7 @@ export default function App() {
       stageLabel: 'Repricing',
       error: null,
     })
-    void priceManualCard(id, nextId)
+    void repriceIdentity(id, correctCardYear(nextId), current)
   }
 
   function retryCard(id: string) {
@@ -708,46 +710,8 @@ export default function App() {
       needsBack: false,
       verificationSources: ['manual'],
     }
-    const pricedBase = {
-      ...current,
-      previewIdentification: nextId,
-      previewName: nextId.playerOrPokemon,
-      analysis: current.analysis ? { ...current.analysis, identification: nextId } : current.analysis,
-      heldPrice: null,
-      stageLabel: 'Repricing',
-      awaitingBack: false,
-    }
-    setQueue((cards) => cards.map((card) => (card.id === id ? pricedBase : card)))
-    setHistory((cards) => cards.map((card) => (card.id === id ? pricedBase : card)))
+    await repriceIdentity(id, correctCardYear(nextId), current)
     setSetEditId(null)
-    if (!passcode || demoMode) return
-    try {
-      const comps = await repriceCard(passcode, nextId)
-      const priced = {
-        ...pricedBase,
-        stageLabel: null,
-        analysis: {
-          identification: nextId,
-          psaEntryString: '',
-          psaManual: {
-            year: nextId.year,
-            brandSet: nextId.setName,
-            cardNumber: nextId.cardNumber,
-            playerVariety: nextId.playerOrPokemon,
-            serialNumberedTo: nextId.printRun?.replace(/^\//, '') ?? '',
-          },
-          comps,
-        },
-        previewComps: comps,
-        heldPrice: comps.raw.average,
-        priceUpdatedAt: Date.now(),
-        status: 'done' as const,
-      }
-      setQueue((cards) => cards.map((card) => (card.id === id ? priced : card)))
-      setHistory((cards) => cards.map((card) => (card.id === id ? priced : card)))
-    } catch {
-      flash('Set updated, but pricing failed')
-    }
   }
 
   async function applyVariant(id: string, variant: CardVariant, isAuto: boolean) {
@@ -761,60 +725,109 @@ export default function App() {
       subsetInsert: variant.subsetInsert ?? identification.subsetInsert,
       isAuto,
     }
-    const next = {
-      ...current,
-      previewIdentification: nextId,
-      analysis: current.analysis ? { ...current.analysis, identification: nextId } : current.analysis,
-      heldPrice: null,
-      stageLabel: 'Repricing',
-    }
-    setQueue((cards) => cards.map((card) => (card.id === id ? next : card)))
-    setHistory((cards) => cards.map((card) => (card.id === id ? next : card)))
     setVariantId(null)
-    if (!passcode || demoMode) return
+    await repriceIdentity(id, correctCardYear(nextId), current)
+  }
+
+  async function repriceIdentity(id: string, identification: CardIdentification, current: QueueCard) {
+    const requestId = (current.priceRequestId ?? 0) + 1
+    const scanned = current.images.some((src) => src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('capacitor:') || src.startsWith('file:'))
+    const pending = {
+      ...current,
+      images: current.images,
+      stockImage: scanned ? false : current.stockImage,
+      previewIdentification: identification,
+      previewName: identification.playerOrPokemon,
+      analysis: current.analysis ? { ...current.analysis, identification } : current.analysis,
+      previewComps: null,
+      heldPrice: null,
+      pricePending: true,
+      priceRequestId: requestId,
+      stageLabel: 'Looking up…',
+      awaitingBack: false,
+    }
+    setQueue((cards) => cards.map((card) => (card.id === id ? pending : card)))
+    setHistory((cards) => cards.map((card) => (card.id === id ? pending : card)))
+    if (!passcode || demoMode) {
+      const done = { ...pending, pricePending: false, stageLabel: null }
+      setQueue((cards) => cards.map((card) => (card.id === id ? done : card)))
+      setHistory((cards) => cards.map((card) => (card.id === id ? done : card)))
+      return
+    }
     try {
-      const comps = await repriceCard(passcode, nextId)
+      const comps = await repriceCard(passcode, identification)
+      const latest = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
+      if (latest?.priceRequestId !== requestId) return
       const priced = {
-        ...next,
+        ...pending,
+        images: latest.images.length ? latest.images : pending.images,
+        stockImage: latest.images.some((src) => src.startsWith('blob:') || src.startsWith('data:')) ? false : pending.stockImage,
+        pricePending: false,
         stageLabel: null,
-        analysis: next.analysis
-          ? { ...next.analysis, identification: nextId, comps }
-          : next.analysis,
+        analysis: {
+          identification,
+          psaEntryString: '',
+          psaManual: {
+            year: identification.year,
+            brandSet: identification.setName,
+            cardNumber: identification.cardNumber,
+            playerVariety: identification.playerOrPokemon,
+            serialNumberedTo: identification.printRun?.replace(/^\//, '') ?? '',
+          },
+          comps,
+        },
         previewComps: comps,
-        heldPrice: comps.raw.average,
+        soldSales: comps.sales ?? [],
+        heldPrice: comps.raw.saleCount > 0 ? comps.raw.average : null,
         priceUpdatedAt: Date.now(),
+        status: 'done' as const,
       }
-      setQueue((cards) => cards.map((card) => (card.id === id ? priced : card)))
-      setHistory((cards) => cards.map((card) => (card.id === id ? priced : card)))
+      setQueue((cards) => cards.map((card) => (card.id === id && card.priceRequestId === requestId ? priced : card)))
+      setHistory((cards) => cards.map((card) => (card.id === id && card.priceRequestId === requestId ? priced : card)))
     } catch {
-      flash('Could not reprice that variant')
+      const latest = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
+      if (latest?.priceRequestId !== requestId) return
+      setQueue((cards) => cards.map((card) => (card.id === id ? { ...card, pricePending: false, stageLabel: null } : card)))
+      setHistory((cards) => cards.map((card) => (card.id === id ? { ...card, pricePending: false, stageLabel: null } : card)))
+      flash('Could not look up sales for that card')
     }
   }
 
   async function priceManualCard(id: string, identification: CardIdentification) {
+    const current = queueRef.current.find((card) => card.id === id)
+    const requestId = (current?.priceRequestId ?? 0) + 1
+    const nextId = correctCardYear(identification)
     patch(id, {
       status: 'analyzing',
       error: null,
       awaitingBack: false,
       analysis: null,
-      previewIdentification: identification,
-      previewName: identification.playerOrPokemon,
+      previewIdentification: nextId,
+      previewName: nextId.playerOrPokemon,
+      previewComps: null,
+      heldPrice: null,
+      pricePending: true,
+      priceRequestId: requestId,
       stage: 'raw',
-      stageLabel: 'Pricing',
+      stageLabel: 'Looking up…',
+      images: current?.images ?? [],
+      stockImage: current?.images.length && !current.stockImage ? false : current?.stockImage,
     })
     if (demoMode) {
       const sample = DEMO_ANALYSES[0]
-      const analysis = analysisFromManualLookup(identification, sample.comps)
-      patch(id, { status: 'done', analysis, stage: null, stageLabel: null, heldPrice: analysis.comps.raw.average, priceUpdatedAt: Date.now() })
+      const analysis = analysisFromManualLookup(nextId, sample.comps)
+      patch(id, { status: 'done', analysis, stage: null, stageLabel: null, pricePending: false, heldPrice: analysis.comps.raw.average, priceUpdatedAt: Date.now() })
       return
     }
     if (!passcode) {
-      patch(id, { status: 'error', error: 'Unlock the desk, then tap Retry.', stageLabel: 'Error' })
+      patch(id, { status: 'error', error: 'Unlock the desk, then tap Retry.', stageLabel: 'Error', pricePending: false })
       return
     }
     try {
-      const comps = await repriceCard(passcode, identification)
-      const analysis = analysisFromManualLookup(identification, comps)
+      const comps = await repriceCard(passcode, nextId)
+      const latest = queueRef.current.find((card) => card.id === id)
+      if (latest?.priceRequestId !== requestId) return
+      const analysis = analysisFromManualLookup(nextId, comps)
       patch(id, {
         status: 'done',
         analysis,
@@ -822,12 +835,17 @@ export default function App() {
         stage: null,
         stageLabel: null,
         previewComps: comps,
-        heldPrice: comps.raw.average,
+        soldSales: comps.sales ?? [],
+        heldPrice: comps.raw.saleCount > 0 ? comps.raw.average : null,
+        pricePending: false,
         priceUpdatedAt: Date.now(),
+        images: latest.images,
       })
     } catch (error) {
+      const latest = queueRef.current.find((card) => card.id === id)
+      if (latest?.priceRequestId !== requestId) return
       const message = friendlyScanError(error instanceof Error ? error.message : 'Pricing failed. Tap Retry.')
-      patch(id, { status: 'error', error: message, stageLabel: 'Error' })
+      patch(id, { status: 'error', error: message, stageLabel: 'Error', pricePending: false })
     }
   }
 
@@ -881,7 +899,7 @@ export default function App() {
     setTab('snap')
     void priceManualCard(id, identification)
     const existing = queueRef.current.find((card) => card.id === id)
-    if (passcode && !demoMode && !existing?.images.some((src) => src.startsWith('blob:') || src.startsWith('data:'))) {
+    if (passcode && !demoMode && !(existing?.images.length && !existing.stockImage)) {
       void lookupCardImage(passcode, {
         year: identification.year,
         set: [identification.manufacturer, identification.setName].filter(Boolean).join(' '),
@@ -892,7 +910,7 @@ export default function App() {
       }).then((image) => {
         if (!image.imageUrl) return
         const current = queueRef.current.find((card) => card.id === id)
-        if (current?.images.some((src) => src.startsWith('blob:') || src.startsWith('data:'))) return
+        if (current?.images.length && !current.stockImage) return
         patch(id, { images: [image.imageUrl], stockImage: true })
       }).catch(() => undefined)
     }
@@ -1043,7 +1061,12 @@ export default function App() {
             patch(id, { awaitingBack: true, error: 'Scan the back to confirm this match.', stageLabel: 'Scan back to confirm' })
             setScanHint('Scan the back to confirm')
           }}
-          onCondition={(id, condition: RawCondition) => patch(id, { condition, holdingKind: 'raw' })}
+          onCondition={(id, condition: RawCondition) => {
+            const current = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
+            const identification = current?.analysis?.identification ?? current?.previewIdentification
+            patch(id, { condition, holdingKind: 'raw' })
+            if (current && identification) void repriceIdentity(id, identification, { ...current, condition, holdingKind: 'raw' })
+          }}
           onGraded={(id) => patch(id, { holdingKind: 'psa10', holdingLabel: 'PSA 10' })}
           onQuantity={(id, quantity) => patch(id, { quantity })}
           onSolds={(id) => setPriceTarget({ cardId: id, grade: 'raw' })}
@@ -1251,6 +1274,7 @@ export default function App() {
           card={priceIdentity}
           grade={priceTarget?.grade ?? null}
           onClose={() => setPriceTarget(null)}
+          sales={priceCard?.soldSales ?? []}
           onCopied={() => flash('Search copied, paste it in')}
         />
         <SetEditSheet

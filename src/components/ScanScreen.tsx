@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Flashlight, HelpCircle, Pencil, Search, X, Zap } from 'lucide-react'
-import { marketPrice } from '../lib/collection'
+import { cardsWithoutSales, marketPrice, priceSourceLabel } from '../lib/collection'
+import { ebaySoldUrl, tightCardQuery } from '../lib/searchLinks'
+import { CardPhoto } from './CardPhoto'
 import { coverCrop, fitGuide } from '../lib/cardFrame'
 import { cleanCardField, needsSetCheck, scanHeader } from '../lib/cardLabel'
 import { captureVideoFrame, languageBadge, openRearCamera, setTorch, setZoom, shutterFeedback, stopCamera } from '../lib/liveCamera'
@@ -158,6 +160,7 @@ export function ScanScreen({
   }
 
   const total = cards.reduce((sum, card) => sum + (marketPrice(card) ?? 0) * card.quantity, 0)
+  const withoutSales = cardsWithoutSales(cards)
   const toCheck = cards.filter((card) => needsSetCheck(card)).length
   const current = cards[index] ?? null
 
@@ -230,7 +233,7 @@ export function ScanScreen({
             }}
             className="text-left text-lg font-semibold"
           >
-            Total {formatMoney(total, 2)}{toCheck ? ` · ${toCheck} to check` : ''}
+            Total {formatMoney(total, 2)}{toCheck ? ` · ${toCheck} to check` : ''}{withoutSales ? ` · ${withoutSales} without sales` : ''}
           </button>
           <button
             type="button"
@@ -406,8 +409,8 @@ function ScanResult({
   return (
     <div className="flex gap-3">
       <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
-        {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
-        {card.stockImage ? <span className="absolute inset-x-0 top-0 bg-black/70 px-0.5 text-center text-[8px] font-semibold leading-3 text-slate-100">Stock image</span> : null}
+        <CardPhoto src={card.images[0]} />
+        {card.stockImage && card.images[0] && !card.images[0].startsWith('blob:') && !card.images[0].startsWith('data:') ? <span className="absolute inset-x-0 top-0 bg-black/70 px-0.5 text-center text-[8px] font-semibold leading-3 text-slate-100">Stock image</span> : null}
         <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{languageBadge(id?.language)}</span>
       </div>
       <div className="min-w-0 flex-1">
@@ -428,7 +431,18 @@ function ScanResult({
           </div>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
+          <div>
+            {card.pricePending ? (
+              <p className="flex items-center gap-2 text-sm text-teal-200"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-teal-200 border-t-transparent" />Looking up…</p>
+            ) : marketPrice(card) == null ? (
+              <a href={id ? ebaySoldUrl(tightCardQuery(id)) : 'https://www.ebay.com/sch/i.html?LH_Sold=1'} target="_blank" rel="noopener noreferrer" className="text-sm text-teal-200">No sales found</a>
+            ) : (
+              <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
+            )}
+            {!card.pricePending ? (
+              <button type="button" onClick={onSolds} className="mt-0.5 block text-left text-[11px] text-slate-400">{priceSourceLabel(card)}</button>
+            ) : null}
+          </div>
           <button type="button" onClick={onVariant} className="text-[10px] font-semibold text-slate-300">Variant</button>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">

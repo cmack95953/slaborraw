@@ -138,6 +138,9 @@ export interface QueueCard {
   error: string | null
   images: string[]
   stockImage?: boolean
+  pricePending?: boolean
+  priceRequestId?: number
+  soldSales?: Array<{ title: string; price: number | null; soldAt: string | null; url: string; platform: string }>
   textOverride: string
   textOnly: string
   analysis: CardAnalysis | null

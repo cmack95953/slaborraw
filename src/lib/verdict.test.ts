@@ -72,9 +72,9 @@ describe('verdict engine', () => {
 
   it('holds a brand-new card raw when PSA sales are missing', () => {
     const analysis = analysisWith(40, 48, 120)
-    analysis.comps.psa9 = { average: 48, saleCount: 0, sourceTag: 'estimated', estimationMethod: 'No PSA sales yet. Estimated from raw sold comps at about 1.2x raw.' }
-    analysis.comps.psa10 = { average: 120, saleCount: 0, sourceTag: 'estimated', estimationMethod: 'No PSA sales yet. Estimated from raw sold comps at about 3x raw.' }
-    analysis.comps.marketNotes = ['No PSA sales yet']
+    analysis.comps.psa9 = { average: null, saleCount: 0, sourceTag: 'exact', estimationMethod: 'No sales found' }
+    analysis.comps.psa10 = { average: null, saleCount: 0, sourceTag: 'exact', estimationMethod: 'No sales found' }
+    analysis.comps.marketNotes = ['No sales found']
     const verdict = computeVerdict(analysis, computeRoi(analysis, DEFAULT_SETTINGS))
     expect(verdict.kind).toBe('HOLD_RAW')
     expect(verdict.label).toBe('TOO NEW, HOLD RAW')

@@ -65,16 +65,14 @@ export function computeVerdict(analysis: CardAnalysis, roi: RoiResult, pregrade?
   const highEnd = isHighEnd(analysis)
   const weak = hasWeakGradedProfile(analysis)
 
-  const noPsaSales = analysis.comps.marketNotes.some((note) => /no psa sales yet/i.test(note))
-    || analysis.comps.psa9.sourceTag === 'estimated' && /no psa sales yet/i.test(analysis.comps.psa9.estimationMethod || '')
-    || analysis.comps.psa10.sourceTag === 'estimated' && /no psa sales yet/i.test(analysis.comps.psa10.estimationMethod || '')
+  const noPsaSales = analysis.comps.psa9.saleCount < 1 || analysis.comps.psa10.saleCount < 1 || analysis.comps.psa9.average == null || analysis.comps.psa10.average == null || analysis.comps.raw.saleCount < 1
 
   if (noPsaSales || net10 == null || net9 == null) {
     return {
       kind: 'HOLD_RAW',
       label: 'TOO NEW, HOLD RAW',
       reason: noPsaSales
-        ? 'Too new, hold raw. No PSA sales yet, so the graded prices are estimates and grading is not justified.'
+        ? 'Too new, hold raw. No PSA sales found, so grading is not justified.'
         : 'Too new, hold raw. Not enough market comps to justify grading fees and wait time.',
     }
   }

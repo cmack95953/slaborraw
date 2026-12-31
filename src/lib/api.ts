@@ -257,7 +257,7 @@ export async function publishEbayListing(passcode: string, syncKey: string, list
   return { listingId: data?.listingId || '' }
 }
 
-export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps']> {
+export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps'] & { sales?: RecentSale[] }> {
   const response = await fetch(`${API_URL}/reprice`, {
     method: 'POST',
     headers: {
@@ -266,7 +266,7 @@ export async function repriceCard(passcode: string, identification: CardIdentifi
     },
     body: JSON.stringify({ identification }),
   })
-  const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps']; error?: string } | null
+  const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps'] & { sales?: RecentSale[] }; error?: string } | null
   if (!response.ok || !data?.comps) throw new ApiError(data?.error || 'Pricing failed. Tap Retry.', response.status)
   return data.comps
 }

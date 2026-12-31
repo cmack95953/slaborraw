@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { fillFromRaw, NO_PSA_SALES } from '../../worker/src/compsFallback'
+import { compFromSales } from '../../worker/src/soldComps'
 
-describe('new-card price fallback', () => {
-  it('estimates PSA prices from raw when graded sales are missing', () => {
-    const filled = fillFromRaw(
-      { average: 40, saleCount: 3, sourceTag: 'exact', estimationMethod: null },
-      { average: null, saleCount: 0, sourceTag: 'estimated', estimationMethod: 'Unavailable' },
-      { average: null, saleCount: 0, sourceTag: 'estimated', estimationMethod: 'Unavailable' },
-    )
-    expect(filled.filled).toBe(true)
-    expect(filled.psa9.average).toBe(48)
-    expect(filled.psa10.average).toBe(120)
-    expect(filled.psa10.estimationMethod).toContain(NO_PSA_SALES)
+describe('price source', () => {
+  it('does not invent a PSA price when graded sales are missing', () => {
+    const raw = compFromSales([
+      { title: 'raw', price: 40, soldAt: null, url: 'https://ebay.com/raw', platform: 'eBay' },
+    ])
+    const psa10 = compFromSales([])
+    expect(raw.average).toBe(40)
+    expect(psa10.average).toBeNull()
+    expect(psa10.saleCount).toBe(0)
   })
 })
