@@ -103,9 +103,9 @@ public class EbayPagePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
             let html = (result as? String) ?? ""
             let challenged = html.range(of: "pardon our interruption|captcha|splashui/challenge|bot challenge", options: [.regularExpression, .caseInsensitive]) != nil
             let hasListings = html.range(of: "/itm/") != nil
-            if !timedOut && challenged && !hasListings && !retried {
+            if !timedOut && challenged && !hasListings && !self.retried {
                 // Challenge pages sometimes resolve themselves; wait once more before giving up.
-                retried = true
+                self.retried = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
                     guard current == self.generation, self.pending === call else { return }
                     self.readHtml(call, current: current, timedOut: true)
