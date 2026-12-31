@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Flashlight, HelpCircle, Pencil, Search, X, Zap } from 'lucide-react'
-import { cardsWithoutSales, marketPrice, priceSourceLabel } from '../lib/collection'
+import { cardsWithoutSales, gradePriceLoading, gradeSalePrice, marketPrice, priceSourceLabel } from '../lib/collection'
 import { ebaySoldUrl, tightCardQuery } from '../lib/searchLinks'
 import { CardPhoto } from './CardPhoto'
 import { coverCrop, fitGuide } from '../lib/cardFrame'
@@ -430,21 +430,34 @@ function ScanResult({
             <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>
           </div>
         </div>
-        <div className="mt-0.5 flex items-center justify-between gap-2">
-          <div>
-            {card.pricePending ? (
-              <p className="flex items-center gap-2 text-sm text-teal-200"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-teal-200 border-t-transparent" />Looking up…</p>
-            ) : marketPrice(card) == null ? (
-              <a href={id ? ebaySoldUrl(tightCardQuery(id)) : 'https://www.ebay.com/sch/i.html?LH_Sold=1'} target="_blank" rel="noopener noreferrer" className="text-sm text-teal-200">No sales found</a>
-            ) : (
-              <p className="text-sm text-teal-200">Market price {formatMoney(marketPrice(card), 2)}</p>
-            )}
-            {!card.pricePending ? (
-              <button type="button" onClick={onSolds} className="mt-0.5 block text-left text-[11px] text-slate-400">{priceSourceLabel(card)}</button>
-            ) : null}
+        <div className="mt-0.5 flex items-end gap-1">
+          <div className="grid min-w-0 flex-1 grid-cols-3 gap-1">
+            {([
+              ['raw', 'Raw'],
+              ['psa9', 'PSA 9'],
+              ['psa10', 'PSA 10'],
+            ] as const).map(([grade, label]) => {
+              const loading = gradePriceLoading(card, grade)
+              const value = gradeSalePrice(card, grade)
+              return (
+                <button key={grade} type="button" onClick={onSolds} className="min-w-0 rounded-md bg-white/5 px-0.5 py-0 text-center">
+                  <span className="block text-[9px] leading-3 text-slate-400">{label}</span>
+                  {loading ? (
+                    <span className="mx-auto block h-3 w-3 animate-spin rounded-full border-2 border-teal-200 border-t-transparent" />
+                  ) : (
+                    <span className="block whitespace-nowrap text-[11px] font-semibold leading-3 text-teal-200">{value == null ? '—' : formatMoney(value, 2)}</span>
+                  )}
+                </button>
+              )
+            })}
           </div>
-          <button type="button" onClick={onVariant} className="text-[10px] font-semibold text-slate-300">Variant</button>
+          <button type="button" onClick={onVariant} className="shrink-0 pb-1 text-[10px] font-semibold text-slate-300">Variant</button>
         </div>
+        {!card.pricePending && marketPrice(card) == null && !gradePriceLoading(card, 'raw') ? (
+          <a href={id ? ebaySoldUrl(tightCardQuery(id)) : 'https://www.ebay.com/sch/i.html?LH_Sold=1'} target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-[11px] text-teal-200">No sales found</a>
+        ) : !card.pricePending ? (
+          <button type="button" onClick={onSolds} className="mt-0.5 block whitespace-nowrap text-left text-[10px] leading-3 text-slate-400">{priceSourceLabel(card)}</button>
+        ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
             value={card.holdingKind === 'raw' ? card.condition : 'graded'}

@@ -55,6 +55,19 @@ export function soldComp(card: QueueCard) {
   return card.analysis?.comps.raw ?? card.previewComps?.raw ?? null
 }
 
+export function gradeSalePrice(card: QueueCard, grade: 'raw' | 'psa9' | 'psa10'): number | null {
+  if (card.pricePending) return null
+  const comp = card.analysis?.comps[grade] ?? card.previewComps?.[grade] ?? null
+  if (!comp || comp.sourceTag !== 'exact' || comp.average == null || comp.saleCount < 1) return null
+  return comp.average
+}
+
+export function gradePriceLoading(card: QueueCard, grade: 'raw' | 'psa9' | 'psa10'): boolean {
+  if (card.pricePending) return true
+  if (card.status !== 'analyzing' && card.status !== 'queued') return false
+  return !(card.analysis?.comps[grade] ?? card.previewComps?.[grade])
+}
+
 export function marketPrice(card: QueueCard): number | null {
   if (card.pricePending) return null
   const comp = soldComp(card)
