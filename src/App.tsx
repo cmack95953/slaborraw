@@ -13,7 +13,7 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
-import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
+import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, fetchSetParallels, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
 import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
 import { DEMO_ANALYSES } from './lib/demoData'
 import { EbayListSheet } from './components/EbayListSheet'
@@ -31,6 +31,7 @@ import { computeRoi, formatMoney } from './lib/roi'
 import { computeVerdict } from './lib/verdict'
 import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings } from './lib/storage'
 import type { CardAnalysis, CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
+import { catalogParallels, genericParallels } from '../worker/src/parallelCatalog'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const PriceSheet = lazy(() => import('./components/PriceSheet').then((mod) => ({ default: mod.PriceSheet })))
@@ -73,6 +74,8 @@ export default function App() {
   const [reviewOpen, setReviewOpen] = useState(false)
   const [searchTarget, setSearchTarget] = useState<string | 'new' | null>(null)
   const [variantId, setVariantId] = useState<string | null>(null)
+  const [variantOptions, setVariantOptions] = useState<CardVariant[]>([])
+  const [variantLoading, setVariantLoading] = useState(false)
   const [setEditId, setSetEditId] = useState<string | null>(null)
   const [ebayCardId, setEbayCardId] = useState<string | null>(null)
   const [ebayLabel, setEbayLabel] = useState('Not connected')
@@ -160,6 +163,53 @@ export default function App() {
     if (!ready || !unlocked || demoMode || !passcode) return
     pump(passcode)
   }, [queue, ready, unlocked, demoMode, passcode])
+
+  useEffect(() => {
+    if (!variantId) {
+      setVariantOptions([])
+      setVariantLoading(false)
+      return
+    }
+    const card = queue.find((item) => item.id === variantId) ?? history.find((item) => item.id === variantId)
+    const identification = card?.analysis?.identification ?? card?.previewIdentification
+    if (!identification) return
+    if (identification.variants?.length && identification.variants.length > 2) {
+      setVariantOptions(identification.variants)
+      return
+    }
+    const local = catalogParallels({
+      year: identification.year,
+      manufacturer: identification.manufacturer,
+      setName: identification.setName,
+      sport: identification.sportOrCategory,
+    }) ?? genericParallels()
+    if (!passcode || demoMode) {
+      setVariantOptions(identification.variants?.length ? identification.variants : local)
+      return
+    }
+    let cancelled = false
+    setVariantLoading(true)
+    void fetchSetParallels(passcode, {
+      year: identification.year,
+      manufacturer: identification.manufacturer,
+      set: identification.setName,
+      sport: identification.sportOrCategory,
+    }).then((parallels) => {
+      if (cancelled) return
+      const next = parallels.length ? parallels : local
+      setVariantOptions(next)
+      const nextId = { ...identification, variants: next }
+      setQueue((cards) => cards.map((item) => item.id === variantId ? { ...item, previewIdentification: nextId, analysis: item.analysis ? { ...item.analysis, identification: nextId } : item.analysis } : item))
+      setHistory((cards) => cards.map((item) => item.id === variantId ? { ...item, previewIdentification: nextId, analysis: item.analysis ? { ...item.analysis, identification: nextId } : item.analysis } : item))
+    }).catch(() => {
+      if (!cancelled) setVariantOptions(local)
+    }).finally(() => {
+      if (!cancelled) setVariantLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [variantId, passcode, demoMode])
 
   function pump(code: string) {
     const slots = ANALYZE_CONCURRENCY - running.current
@@ -1192,6 +1242,8 @@ export default function App() {
         <VariantPicker
           open={Boolean(variantId)}
           card={(queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.analysis?.identification ?? (queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.previewIdentification ?? null}
+          variants={variantOptions}
+          loading={variantLoading}
           onClose={() => setVariantId(null)}
           onPick={(variant, isAuto) => variantId && void applyVariant(variantId, variant, isAuto)}
         />
