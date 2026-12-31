@@ -167,6 +167,23 @@ export async function lookupCardImage(
   return { imageUrl: data?.imageUrl ?? null, source: data?.source ?? null }
 }
 
+export async function fetchSetParallels(
+  passcode: string,
+  query: { year?: string; manufacturer?: string; set?: string; sport?: string },
+): Promise<import('../types').CardVariant[]> {
+  const params = new URLSearchParams()
+  if (query.year) params.set('year', query.year)
+  if (query.manufacturer) params.set('manufacturer', query.manufacturer)
+  if (query.set) params.set('set', query.set)
+  if (query.sport) params.set('sport', query.sport)
+  const response = await fetch(`${API_URL}/sets/parallels?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as { parallels?: import('../types').CardVariant[] } | null
+  if (!response.ok) return []
+  return data?.parallels ?? []
+}
+
 export async function suggestChecklistCard(
   passcode: string,
   query: { set: string; number: string; sport?: string; player?: string },
