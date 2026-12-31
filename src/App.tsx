@@ -13,6 +13,7 @@ import { ScanScreen } from './components/ScanScreen'
 import { cardCollectionKey, holdingFromIdentification, withCollectionDefaults } from './lib/collection'
 import { PasscodeScreen } from './components/PasscodeScreen'
 import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
+import { canUseStockImage, hasScanPhoto } from './lib/cardImages'
 import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, fetchSetParallelDetails, fetchSetParallels, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
 import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
 import { DEMO_ANALYSES } from './lib/demoData'
@@ -99,12 +100,18 @@ export default function App() {
   const [undo, setUndo] = useState<{ card: QueueCard; where: 'queue' | 'collection' } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const queueRef = useRef<QueueCard[]>([])
+  const stockLookups = useRef(new Set<string>()).current
   const historyRef = useRef<QueueCard[]>([])
   const refreshAbort = useRef<AbortController | null>(null)
   const running = useRef(0)
   const objectUrls = useRef<string[]>([])
 
   const selected = queue.find((card) => card.id === selectedId) ?? history.find((card) => card.id === selectedId) ?? null
+  useEffect(() => {
+    if (!selectedId) return
+    void ensureStockImage(selectedId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, passcode])
   const priceCard = [...queue, ...history].find((card) => card.id === priceTarget?.cardId) ?? null
   const priceIdentity = priceCard?.analysis?.identification ?? priceCard?.previewIdentification ?? null
 
@@ -187,7 +194,7 @@ export default function App() {
       return
     }
     const card = queue.find((item) => item.id === variantId) ?? history.find((item) => item.id === variantId)
-    const identification = card?.analysis?.identification ?? card?.previewIdentification
+    const identification = variantId === 'lookup' ? lookup?.identification : (card?.analysis?.identification ?? card?.previewIdentification)
     if (!identification) return
     const local = catalogParallels({
       year: identification.year,
@@ -212,6 +219,10 @@ export default function App() {
       const next = parallels.length ? parallels : local
       setVariantOptions(next)
       const nextId = { ...identification, variants: next }
+      if (variantId === 'lookup') {
+        setLookup((current) => current ? { ...current, identification: { ...current.identification, variants: next } } : current)
+        return
+      }
       setQueue((cards) => cards.map((item) => item.id === variantId ? { ...item, previewIdentification: nextId, analysis: item.analysis ? { ...item.analysis, identification: nextId } : item.analysis } : item))
       setHistory((cards) => cards.map((item) => item.id === variantId ? { ...item, previewIdentification: nextId, analysis: item.analysis ? { ...item.analysis, identification: nextId } : item.analysis } : item))
     }).catch(() => {
@@ -494,15 +505,82 @@ export default function App() {
     }
   }
 
+
+  function stockQueryFor(identification: CardIdentification) {
+    const parallel = identification.officialParallel && !/^base$/i.test(identification.officialParallel) ? identification.officialParallel : ''
+    return {
+      year: identification.year,
+      set: [identification.manufacturer, identification.setName].filter(Boolean).join(' '),
+      player: identification.playerOrPokemon,
+      number: identification.cardNumber,
+      variant: [parallel, identification.printRun].filter(Boolean).join(' ') || undefined,
+      sport: identification.sportOrCategory,
+    }
+  }
+
+  function storeCardUpdate(id: string, update: (card: QueueCard) => QueueCard) {
+    setQueue((cards) => cards.map((card) => (card.id === id ? update(card) : card)))
+    queueRef.current = queueRef.current.map((card) => (card.id === id ? update(card) : card))
+    if (historyRef.current.some((card) => card.id === id)) {
+      const nextHistory = historyRef.current.map((card) => (card.id === id ? update(card) : card))
+      historyRef.current = nextHistory
+      setHistory(nextHistory)
+      const saved = nextHistory.find((card) => card.id === id)
+      if (saved) void putHistory({ id, updatedAt: Date.now(), deleted: false, card: saved }).catch(() => undefined)
+    }
+  }
+
+
+  /** Fill in a stock image for a card that has no photo of its own. Never touches a scanned photo. */
+  async function ensureStockImage(id: string, options: { replaceStock?: boolean } = {}) {
+    if (!passcode || demoMode) return
+    const card = queueRef.current.find((item) => item.id === id) ?? historyRef.current.find((item) => item.id === id)
+    if (!card || !canUseStockImage(card)) return
+    if (card.images.length && !options.replaceStock) return
+    const identification = card.analysis?.identification ?? card.previewIdentification
+    if (!identification) return
+    const key = `${id}:${identification.officialParallel ?? ''}:${identification.printRun ?? ''}`
+    if (stockLookups.has(key)) return
+    stockLookups.add(key)
+    try {
+      const image = await lookupCardImage(passcode, stockQueryFor(identification))
+      const latest = queueRef.current.find((item) => item.id === id) ?? historyRef.current.find((item) => item.id === id)
+      if (!latest || hasScanPhoto(latest.images)) return
+      const latestId = latest.analysis?.identification ?? latest.previewIdentification
+      if ((latestId?.officialParallel ?? '') !== (identification.officialParallel ?? '') || (latestId?.printRun ?? '') !== (identification.printRun ?? '')) return
+      if (image.imageUrl) {
+        if (latest.images.length && !latest.stockImage) return
+        storeCardUpdate(id, (item) => ({ ...item, images: [image.imageUrl!], stockImage: true }))
+      } else if (options.replaceStock && latest.stockImage) {
+        // No stock image for this parallel: drop the previous parallel's stock image rather than show the wrong one.
+        storeCardUpdate(id, (item) => ({ ...item, images: [], stockImage: false }))
+      }
+    } catch {
+      // Leave the placeholder in place.
+    } finally {
+      stockLookups.delete(key)
+    }
+  }
+
   async function refreshOneCard(id: string) {
     if (!passcode || demoMode) {
       flash('Demo cards keep sample prices')
       return
     }
+    const card = queueRef.current.find((item) => item.id === id) ?? historyRef.current.find((item) => item.id === id)
+    const identification = card?.analysis?.identification ?? card?.previewIdentification
+    if (!card || !identification) {
+      flash('Card cannot be refreshed')
+      return
+    }
     setRefreshingId(id)
     try {
-      await refreshHeldPrice(id)
-      flash('Price updated')
+      // Same path as a new price lookup: the phone's eBay sold search first, then the Worker.
+      await repriceIdentity(id, identification, card)
+      await ensureStockImage(id)
+      const latest = queueRef.current.find((item) => item.id === id) ?? historyRef.current.find((item) => item.id === id)
+      const found = Boolean(latest?.analysis && (latest.analysis.comps.raw.saleCount || latest.analysis.comps.psa9.saleCount || latest.analysis.comps.psa10.saleCount))
+      flash(found ? 'Price updated' : 'No sales found')
     } catch (error) {
       flash(error instanceof Error ? error.message : 'Price refresh failed')
     } finally {
@@ -534,7 +612,10 @@ export default function App() {
         const card = queue.shift()
         if (!card) return
         try {
-          await refreshHeldPrice(card.id, controller.signal)
+          const identification = card.analysis?.identification ?? card.previewIdentification
+          if (!identification) throw new Error('Card cannot be refreshed')
+          await repriceIdentity(card.id, identification, card)
+          await ensureStockImage(card.id)
         } catch {
           if (!controller.signal.aborted) failed += 1
         }
@@ -543,7 +624,7 @@ export default function App() {
         setRefreshDone(completed)
       }
     }
-    await Promise.all(Array.from({ length: Math.min(REFRESH_CONCURRENCY, targets.length) }, () => worker()))
+    await Promise.all(Array.from({ length: Math.min(1, REFRESH_CONCURRENCY, targets.length) }, () => worker()))
     const cancelled = controller.signal.aborted
     refreshAbort.current = null
     setRefreshing(false)
@@ -794,6 +875,38 @@ export default function App() {
     }
   }
 
+
+  async function applyLookupVariant(variant: CardVariant, isAuto: boolean) {
+    const current = lookup
+    setVariantId(null)
+    if (!current) return
+    const identification = current.identification
+    const nextId: CardIdentification = {
+      ...identification,
+      officialParallel: variant.officialParallel,
+      printRun: variant.printRun,
+      subsetInsert: variant.subsetInsert ?? identification.subsetInsert,
+      isAuto,
+      manualVerified: true,
+    }
+    setLookup({ ...current, identification: nextId, busy: true, error: null })
+    if (!passcode || demoMode) {
+      setLookup((state) => state ? { ...state, busy: false } : state)
+      return
+    }
+    try {
+      const [comps, image] = await Promise.all([
+        repriceCard(passcode, nextId),
+        lookupCardImage(passcode, stockQueryFor(nextId)),
+      ])
+      setLookup((state) => state && state.identification === nextId
+        ? { ...state, comps, imageUrl: image.imageUrl, stockImage: Boolean(image.imageUrl), busy: false }
+        : state)
+    } catch (error) {
+      setLookup((state) => state ? { ...state, busy: false, error: friendlyScanError(error instanceof Error ? error.message : 'Pricing failed.') } : state)
+    }
+  }
+
   async function applyVariant(id: string, variant: CardVariant, isAuto: boolean) {
     const current = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
     const identification = current?.analysis?.identification ?? current?.previewIdentification
@@ -811,6 +924,8 @@ export default function App() {
     }
     setVariantId(null)
     await repriceIdentity(id, nextId, current)
+    // Manual cards (no scan photo) show the stock image for the chosen parallel when one exists.
+    if (!hasScanPhoto(current.images)) await ensureStockImage(id, { replaceStock: true })
   }
 
   async function repriceIdentity(id: string, identification: CardIdentification, current: QueueCard) {
@@ -869,6 +984,11 @@ export default function App() {
       }
       setQueue((cards) => cards.map((card) => (card.id === id && card.priceRequestId === requestId ? priced : card)))
       setHistory((cards) => cards.map((card) => (card.id === id && card.priceRequestId === requestId ? priced : card)))
+      if (historyRef.current.some((card) => card.id === id)) {
+        historyRef.current = historyRef.current.map((card) => (card.id === id && card.priceRequestId === requestId ? priced : card))
+        const saved = historyRef.current.find((card) => card.id === id)
+        if (saved) void putHistory({ id, updatedAt: Date.now(), deleted: false, card: saved }).catch(() => undefined)
+      }
     } catch {
       const latest = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
       if (latest?.priceRequestId !== requestId) return
@@ -986,14 +1106,7 @@ export default function App() {
     void priceManualCard(id, identification)
     const existing = queueRef.current.find((card) => card.id === id)
     if (passcode && !demoMode && !(existing?.images.length && !existing.stockImage)) {
-      void lookupCardImage(passcode, {
-        year: identification.year,
-        set: [identification.manufacturer, identification.setName].filter(Boolean).join(' '),
-        player: identification.playerOrPokemon,
-        number: identification.cardNumber,
-        variant: identification.officialParallel || undefined,
-        sport: identification.sportOrCategory,
-      }).then((image) => {
+      void lookupCardImage(passcode, stockQueryFor(identification)).then((image) => {
         if (!image.imageUrl) return
         const current = queueRef.current.find((card) => card.id === id)
         if (current?.images.length && !current.stockImage) return
@@ -1037,13 +1150,7 @@ export default function App() {
             ? `${identification.grader} ${identification.grade}`
             : undefined,
         }),
-        imageUrl ? Promise.resolve({ imageUrl, source: 'search' }) : lookupCardImage(passcode, {
-          year: identification.year,
-          set: identification.setName,
-          player: identification.playerOrPokemon,
-          number: identification.cardNumber,
-          sport: identification.sportOrCategory,
-        }),
+        imageUrl ? Promise.resolve({ imageUrl, source: 'search' }) : lookupCardImage(passcode, stockQueryFor(identification)),
       ])
       setLookup({
         identification,
@@ -1108,6 +1215,7 @@ export default function App() {
       heldPrice,
     }
     await rememberHistory(card)
+    if (!card.images.length) void ensureStockImage(card.id)
     flash('Added to collection')
     setTab('collection')
     setLookup(null)
@@ -1223,6 +1331,7 @@ export default function App() {
           busy={lookup.busy}
           onBack={() => setLookup(null)}
           onAdd={() => void addLookupToCollection()}
+          onVariant={() => setVariantId('lookup')}
         />
       ) : null}
 
@@ -1359,11 +1468,11 @@ export default function App() {
         />
         <VariantPicker
           open={Boolean(variantId)}
-          card={(queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.analysis?.identification ?? (queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.previewIdentification ?? null}
+          card={variantId === 'lookup' ? lookup?.identification ?? null : ((queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.analysis?.identification ?? (queue.find((card) => card.id === variantId) ?? history.find((card) => card.id === variantId))?.previewIdentification ?? null)}
           variants={variantOptions}
           loading={variantLoading}
           onClose={() => setVariantId(null)}
-          onPick={(variant, isAuto) => variantId && void applyVariant(variantId, variant, isAuto)}
+          onPick={(variant, isAuto) => variantId === 'lookup' ? void applyLookupVariant(variant, isAuto) : variantId && void applyVariant(variantId, variant, isAuto)}
         />
         <PriceSheet
           card={priceIdentity}

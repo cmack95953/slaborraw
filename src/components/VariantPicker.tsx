@@ -60,7 +60,7 @@ export function VariantPicker({
   if (!open || !card) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/60" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-end bg-black/60" onClick={onClose}>
       <div className="flex max-h-[82dvh] w-full flex-col rounded-t-[28px] bg-[#0f172a] px-4 pb-6 pt-4 safe-bottom" onClick={(event) => event.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-base font-semibold text-white">Variant</h2>

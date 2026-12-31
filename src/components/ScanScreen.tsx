@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Flashlight, HelpCircle, Pencil, Search, X, Zap } from 'lucide-react'
+import { Flashlight, HelpCircle, Pencil, Search, X } from 'lucide-react'
 import { cardsWithoutSales, gradePriceLoading, gradeSalePrice, marketPrice, priceSourceLabel } from '../lib/collection'
 import { ebaySoldUrl, tightCardQuery } from '../lib/searchLinks'
 import { CardPhoto } from './CardPhoto'
@@ -26,7 +26,6 @@ export function ScanScreen({
   fastMode,
   backScanMode,
   onSlabMode,
-  onFastMode,
   onBackScanMode,
   onCapture,
   onFallback,
@@ -200,7 +199,6 @@ export function ScanScreen({
         </div>
         <div className="absolute inset-x-0 bottom-3 flex justify-center gap-2 px-3" onClick={(event) => event.stopPropagation()}>
           <Pill active={slabMode} label="Slab" onClick={() => onSlabMode(!slabMode)} />
-          <Pill active={fastMode} label="Fast" icon={<Zap size={12} />} onClick={() => onFastMode(!fastMode)} />
           <Pill active={Boolean(lockedSetLabel)} label="Set" onClick={() => onSetLock?.()} />
           <Pill active={Boolean(backScanMode)} label="Back" onClick={() => onBackScanMode?.(!backScanMode)} />
           <Pill
