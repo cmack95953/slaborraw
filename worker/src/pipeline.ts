@@ -15,6 +15,7 @@ import { callGrok, extractJson, type JsonSchemaFormat } from './xai'
 import { applySetDecision, type SetEvidence } from './setVerify'
 import { correctCardYear } from './cardYear'
 import { fetchSoldSales, priceFromSoldSales, type EbaySoldEnv } from './soldComps'
+import { lookupSetParallelDetails } from './setParallels'
 
 const identificationSchema = cardAnalysisSchema.shape.identification
 
@@ -85,6 +86,7 @@ export interface PipelineInput {
   kv?: KVNamespace
   searchBudget?: { left: number }
   ebay?: EbaySoldEnv
+  lockedSet?: import('./setChecklist').LockedSet
 }
 
 export interface PipelineEvent {
@@ -115,17 +117,45 @@ export async function runPipeline(
     name: identified.card.playerOrPokemon,
     identification: identified.card,
   })
-  emit({ type: 'stage', stage: 'checklist', label: 'Verifying set' })
-  if (identified.card.setConfidence !== 'high' && (input.images.length >= 2 || Boolean(input.textOnly?.trim()))) {
+  if (input.lockedSet) {
+    const { loadSetChecklist, snapChecklistCard } = await import('./setChecklist')
+    const checklist = await loadSetChecklist(input.lockedSet, { SLABORRAW_KV: input.kv, XAI_API_KEY: input.apiKey, RESEARCH_MODEL: input.researchModel })
+    const snapped = snapChecklistCard(checklist, identified.card.playerOrPokemon, identified.card.cardNumber)
+    identified.card = {
+      ...identified.card,
+      year: input.lockedSet.year,
+      manufacturer: input.lockedSet.manufacturer || identified.card.manufacturer,
+      setName: input.lockedSet.setName,
+      sportOrCategory: (input.lockedSet.sport as CardAnalysis['identification']['sportOrCategory']) || identified.card.sportOrCategory,
+      cardNumber: snapped?.cardNumber || identified.card.cardNumber,
+      playerOrPokemon: snapped?.playerOrPokemon || identified.card.playerOrPokemon,
+      setConfidence: 'high',
+      confidence: 'high',
+      manualVerified: true,
+      needsBack: !snapped,
+      backReason: snapped ? null : 'Could not match this player or card number to the locked set.',
+    }
+    const parallels = await lookupSetParallelDetails({
+      year: input.lockedSet.year,
+      manufacturer: input.lockedSet.manufacturer,
+      setName: input.lockedSet.setName,
+      sport: input.lockedSet.sport,
+    }, { SLABORRAW_KV: input.kv, XAI_API_KEY: input.apiKey, RESEARCH_MODEL: input.researchModel })
+    identified.card = { ...identified.card, variants: parallels.parallels }
+  }
+  emit({ type: 'stage', stage: 'checklist', label: input.lockedSet ? 'Locked set' : 'Verifying set' })
+  if (!input.lockedSet && identified.card.setConfidence !== 'high' && (input.images.length >= 2 || Boolean(input.textOnly?.trim()))) {
     emit({ type: 'needsPick', identification: identified.card, name: identified.card.playerOrPokemon || undefined })
     throw new NeedsPickSignal(identified.card)
   }
-  identified.card = {
-    ...identified.card,
-    needsBack: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim())),
-    backReason: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim()))
-      ? (identified.card.backReason?.trim() || 'Scan the back to confirm this match.')
-      : null,
+  if (!input.lockedSet) {
+    identified.card = {
+      ...identified.card,
+      needsBack: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim())),
+      backReason: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim()))
+        ? (identified.card.backReason?.trim() || 'Scan the back to confirm this match.')
+        : null,
+    }
   }
   if (!identified.card.playerOrPokemon.trim() && !identified.card.setName.trim() && !identified.card.year.trim()) {
     throw new Error('Could not identify this card. Retry, scan the back, or search manually.')

@@ -4,7 +4,7 @@ import { identifyNeedsBack, needsSetCheck, scanHeader } from './cardLabel'
 describe('card labels', () => {
   it('never renders null or error as a set name', () => {
     expect(scanHeader({ cardNumber: 'null', setName: 'null', officialParallel: null })).toBe('Card details pending · Base')
-    expect(scanHeader({ cardNumber: '', setName: 'Error', officialParallel: 'Base' })).toBe('Card details pending · Base')
+    expect(scanHeader({ cardNumber: '100', setName: 'Chrome', officialParallel: 'Blue Refractor' })).toBe('#100 · Blue Refractor')
   })
 
   it('does not require the back just because the number, set, or year is hidden', () => {

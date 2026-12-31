@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronLeft, X } from 'lucide-react'
-import { needsSetCheck, scanHeader } from '../lib/cardLabel'
+import { fullSetName, needsSetCheck, scanHeader } from '../lib/cardLabel'
 import { cardsWithoutSales, marketPrice, priceSourceLabel } from '../lib/collection'
 import { formatMoney } from '../lib/roi'
 import type { QueueCard, SetCandidate } from '../types'
@@ -67,9 +67,11 @@ export function ReviewScans({
                     <TraitBadges card={id} />
                     {needsSetCheck(card) ? <span className="rounded-full bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Check set</span> : null}
                   </div>
-                  <button type="button" onClick={() => onEditSet(card.id)} className="truncate text-left text-xs text-teal-200">
-                    {card.awaitingBack ? 'Flip it — scan the back' : scanHeader(id ?? null)}
+                  <button type="button" onClick={() => onEditSet(card.id)} className="flex max-w-full items-center gap-1 truncate text-left text-xs text-teal-200">
+                    <span className="truncate">{card.awaitingBack ? 'Flip it — scan the back' : fullSetName(id) || 'Set'}</span>
+                    <span aria-hidden="true" className="shrink-0 text-slate-400">›</span>
                   </button>
+                  <p className="truncate text-xs text-slate-300">{scanHeader(id ?? null)}</p>
                   <div className="flex items-center gap-2">
                     <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : card.pricePending ? 'Looking up…' : marketPrice(card) == null ? 'No sales found' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
                     {!card.pricePending && card.status !== 'error' ? <p className="text-[11px] text-slate-400">{priceSourceLabel(card)}</p> : null}

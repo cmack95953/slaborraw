@@ -4,7 +4,7 @@ import { cardsWithoutSales, gradePriceLoading, gradeSalePrice, marketPrice, pric
 import { ebaySoldUrl, tightCardQuery } from '../lib/searchLinks'
 import { CardPhoto } from './CardPhoto'
 import { coverCrop, fitGuide } from '../lib/cardFrame'
-import { cleanCardField, needsSetCheck, scanHeader } from '../lib/cardLabel'
+import { cleanCardField, fullSetName, needsSetCheck, scanHeader } from '../lib/cardLabel'
 import { captureVideoFrame, languageBadge, openRearCamera, setTorch, setZoom, shutterFeedback, stopCamera } from '../lib/liveCamera'
 import { ensureCameraPermission } from '../lib/native'
 import { formatMoney } from '../lib/roi'
@@ -43,6 +43,10 @@ export function ScanScreen({
   onPickSet,
   onEditSet,
   onConfirmBack,
+  onPricingDebug,
+  lockedSetLabel,
+  onSetLock,
+  onUnlockSet,
   hint,
 }: {
   cards: QueueCard[]
@@ -67,6 +71,10 @@ export function ScanScreen({
   onPickSet: (id: string, candidate: import('../types').SetCandidate) => void
   onEditSet: (id: string) => void
   onConfirmBack: (id: string) => void
+  onPricingDebug?: () => void
+  lockedSetLabel?: string | null
+  onSetLock?: () => void
+  onUnlockSet?: () => void
   hint?: string | null
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -189,6 +197,7 @@ export function ScanScreen({
         <div className="absolute inset-x-0 bottom-3 flex justify-center gap-2 px-3" onClick={(event) => event.stopPropagation()}>
           <Pill active={slabMode} label="Slab" onClick={() => onSlabMode(!slabMode)} />
           <Pill active={fastMode} label="Fast" icon={<Zap size={12} />} onClick={() => onFastMode(!fastMode)} />
+          <Pill active={Boolean(lockedSetLabel)} label="Set" onClick={() => onSetLock?.()} />
           <Pill
             active={torch}
             label=""
@@ -208,6 +217,12 @@ export function ScanScreen({
           />
           <Pill active={help} label="" icon={<HelpCircle size={14} />} onClick={() => setHelp((value) => !value)} />
         </div>
+        {lockedSetLabel ? (
+          <div className="absolute left-1/2 top-16 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-[11px] font-semibold text-white" onClick={(event) => event.stopPropagation()}>
+            <span className="max-w-[240px] truncate">Locked: {lockedSetLabel}</span>
+            <button type="button" aria-label="Unlock set" onClick={onUnlockSet} className="px-1 text-slate-200">×</button>
+          </div>
+        ) : null}
         {help ? (
           <p className="absolute inset-x-6 top-20 rounded-2xl bg-black/70 p-3 text-sm text-slate-100" onClick={(event) => event.stopPropagation()}>
             Tap the card to scan and keep going. Results fill in below while pricing runs. Use search to correct a match.
@@ -271,6 +286,7 @@ export function ScanScreen({
               onPickSet={(candidate) => onPickSet(current.id, candidate)}
               onEditSet={() => onEditSet(current.id)}
               onConfirmBack={() => onConfirmBack(current.id)}
+              onPricingDebug={onPricingDebug}
               onCondition={(condition) => onCondition(current.id, condition)}
               onGraded={() => onGraded(current.id)}
               onQuantity={(quantity) => onQuantity(current.id, quantity)}
@@ -309,6 +325,7 @@ function ScanResult({
   onPickSet,
   onEditSet,
   onConfirmBack,
+  onPricingDebug,
 }: {
   card: QueueCard
   fastMode: boolean
@@ -318,6 +335,7 @@ function ScanResult({
   onPickSet: (candidate: import('../types').SetCandidate) => void
   onEditSet: () => void
   onConfirmBack: () => void
+  onPricingDebug?: () => void
   onCondition: (condition: RawCondition) => void
   onGraded: () => void
   onQuantity: (quantity: number) => void
@@ -437,11 +455,15 @@ function ScanResult({
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <button type="button" onClick={onEditSet} className="flex max-w-full items-center gap-1 text-left text-[11px] leading-4 text-teal-200">
+                <span className="min-w-0 truncate">{fullSetName(id) || 'Set'}</span>
+                <span aria-hidden="true" className="shrink-0 text-slate-400">›</span>
+              </button>
+              <div className="mt-0.5 flex items-center gap-2">
                 <p className="truncate text-sm font-semibold">{name}</p>
                 <TraitBadges card={id} />
               </div>
-              <button type="button" onClick={onEditSet} className="mt-0.5 block max-w-full text-left text-xs leading-4 text-teal-200">{header}</button>
+              <p className="mt-0.5 truncate text-xs leading-4 text-teal-200">{header}</p>
               <button type="button" onClick={onVariant} className="mt-0.5 text-[11px] font-semibold text-slate-300">Variant</button>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -454,7 +476,15 @@ function ScanResult({
           </div>
         </div>
       </div>
-      <div className="mt-2 grid grid-cols-3 gap-1.5">
+      <div
+        className="mt-2 grid grid-cols-3 gap-1.5"
+        onPointerDown={() => {
+          const timer = window.setTimeout(() => onPricingDebug?.(), 550)
+          const clear = () => window.clearTimeout(timer)
+          window.addEventListener('pointerup', clear, { once: true })
+          window.addEventListener('pointercancel', clear, { once: true })
+        }}
+      >
         {([
           ['raw', 'Raw'],
           ['psa9', 'PSA 9'],

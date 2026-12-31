@@ -72,7 +72,11 @@ export function ebaySoldSearchUrl(query: string): string {
 }
 
 function tokens(value: string): string[] {
-  return value.toLowerCase().replace(/[^a-z0-9/]+/g, ' ').split(/\s+/).filter(Boolean)
+  return value.toLowerCase().replace(/refractor/g, 'ref').replace(/ray[\s-]?wave/g, 'raywave').replace(/[^a-z0-9/]+/g, ' ').split(/\s+/).filter(Boolean)
+}
+
+function normalizeTitle(value: string): string {
+  return tokens(value).join(' ')
 }
 
 function hasPrintRun(title: string, printRun: string | null | undefined): boolean {
@@ -84,11 +88,11 @@ function hasPrintRun(title: string, printRun: string | null | undefined): boolea
 }
 
 function parallelMatches(title: string, parallel: string | null | undefined): boolean {
-  const hay = title.toLowerCase().replace(/ray[\s-]?wave/g, 'raywave')
+  const hay = normalizeTitle(title)
   if (!parallel || /^base$/i.test(parallel)) {
-    return !/\b(refractor|raywave|prizm|x-fractor|xfractor|superfractor|gold|orange|red|blue|green|purple|aqua|pink|wave|pulsar|geometric|lava)\b/i.test(hay)
+    return !/\b(ref|raywave|prizm|x fractor|xfractor|superfractor|gold|orange|red|blue|green|purple|aqua|pink|wave|pulsar|geometric|lava|leather)\b/i.test(hay)
   }
-  const needed = tokens(parallel.replace(/ray[\s-]?wave/gi, 'raywave')).filter((token) => token !== 'refractor' || /refractor/i.test(parallel))
+  const needed = tokens(parallel)
   return needed.every((token) => hay.includes(token))
 }
 
@@ -100,19 +104,29 @@ function cardNumberMatches(title: string, cardNumber: string | null | undefined)
   return new RegExp(`(?:#\\s*${escaped}\\b|(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$))`).test(hay)
 }
 
-export function saleMatchesCard(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): boolean {
-  const hay = title.toLowerCase()
-  if (/\b(lot|reprint|reprints|custom|digital|break)\b/i.test(hay)) return false
-  const player = (card.playerOrPokemon ?? '').trim().toLowerCase()
-  if (player && !player.split(/\s+/).every((part) => hay.includes(part))) return false
-  if (!cardNumberMatches(title, card.cardNumber)) return false
-  if (card.year && /\b(?:19|20)\d{2}\b/.test(hay) && !hay.includes(card.year)) return false
-  if (!hasPrintRun(title, card.printRun)) return false
-  if (!parallelMatches(title, card.officialParallel)) return false
+export function saleRejectReason(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): string | null {
+  const hay = normalizeTitle(title)
+  if (/\b(lot|reprint|reprints|custom|digital|break)\b/i.test(hay)) return 'lot or reprint'
+  const player = tokens(card.playerOrPokemon ?? '')
+  if (player.length && !player.every((part) => hay.includes(part))) return 'player'
+  const numberOk = cardNumberMatches(title, card.cardNumber)
+  const parallelOk = parallelMatches(title, card.officialParallel)
+  const yearOk = !card.year || !/\b(?:19|20)\d{2}\b/.test(title) || title.includes(card.year)
+  const titleHasNumber = /#\s*\d+|\b\d{1,4}\b/.test(title.replace(/\b(?:19|20)\d{2}\b/g, ' '))
+  if (!numberOk && titleHasNumber) return 'card number'
+  if (!numberOk && !(parallelOk && yearOk && player.length)) return 'card number'
+  if (card.year && /\b(?:19|20)\d{2}\b/.test(title) && !title.includes(card.year) && !numberOk) return 'year'
+  if (card.printRun && numberOk && !hasPrintRun(title, card.printRun) && !parallelOk) return 'print run'
+  if (!parallelOk) return 'parallel'
   const graded = /\b(psa|bgs|sgc|cgc|tag)\s*\d/i.test(title)
-  if (grade === 'raw') return !graded
-  if (grade === 'psa10') return /\bpsa\s*10\b/i.test(title)
-  return /\bpsa\s*9\b/i.test(title)
+  if (grade === 'raw' && graded) return 'graded'
+  if (grade === 'psa10' && !/\bpsa\s*10\b/i.test(title)) return 'not PSA 10'
+  if (grade === 'psa9' && !/\bpsa\s*9\b/i.test(title)) return 'not PSA 9'
+  return null
+}
+
+export function saleMatchesCard(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): boolean {
+  return saleRejectReason(title, card, grade) == null
 }
 
 export function compFromSales(sales: SoldSale[]): SoldComp {
@@ -140,20 +154,51 @@ function parsePrice(text: string): number | null {
   return Number.isFinite(price) && price > 0 ? price : null
 }
 
+function saleFromBlock(block: string): SoldSale | null {
+  const title = decode(
+    block.match(/(?:s-item__title|s-card__title|su-card-container__title)[^>]*>([\s\S]*?)<\/(?:div|span|h3|a)>/i)?.[1]
+    || block.match(/aria-label="([^"]+)"/i)?.[1]
+    || '',
+  )
+  if (!title || /^shop on ebay$/i.test(title)) return null
+  const price = parsePrice(decode(block.match(/(?:s-item__price|s-card__price|su-card-container__price)[^>]*>([\s\S]*?)<\/(?:span|div)>/i)?.[1] || block))
+  const href = block.match(/https:\/\/(?:www\.)?ebay\.com\/itm\/\d+/i)?.[0] || ''
+  const soldAt = decode(block.match(/Sold\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})/i)?.[1] || '') || null
+  const imageUrl = block.match(/<img[^>]+(?:src|data-src)="(https:[^"]+)"/i)?.[1] || null
+  if (!price || !href) return null
+  return { title, price, soldAt, url: href, platform: 'eBay', imageUrl }
+}
+
 export function parseEbaySoldHtml(html: string): SoldSale[] {
   const sales: SoldSale[] = []
-  const blocks = html.split(/<li[^>]*(?:s-item|s-card)[^>]*>/i).slice(1)
-  for (const block of blocks) {
-    const title = decode(block.match(/s-(?:item|card)__title[^>]*>([\s\S]*?)<\/(?:div|span|h3)>/i)?.[1] || '')
-    if (!title || /^shop on ebay$/i.test(title)) continue
-    const price = parsePrice(decode(block.match(/s-(?:item|card)__price[^>]*>([\s\S]*?)<\/span>/i)?.[1] || ''))
-    const href = block.match(/href="(https:\/\/www\.ebay\.com\/itm\/\d+[^"]*)"/i)?.[1]?.split('?')[0] || ''
-    const soldAt = decode(block.match(/Sold\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})/i)?.[1] || '') || null
-    const imageUrl = block.match(/<img[^>]+src="(https:[^"]+)"/i)?.[1] || null
-    if (!price || !href) continue
-    sales.push({ title, price, soldAt, url: href, platform: 'eBay', imageUrl })
+  const ld = [...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)]
+  for (const match of ld) {
+    try {
+      const parsed = JSON.parse(match[1]) as { itemListElement?: Array<{ item?: { name?: string; url?: string; image?: string; offers?: { price?: string | number } } }> } | Array<{ name?: string; url?: string }>
+      const items = Array.isArray(parsed) ? parsed : parsed.itemListElement?.map((entry) => entry.item).filter(Boolean) ?? []
+      for (const item of items) {
+        const price = Number((item as { offers?: { price?: string | number } }).offers?.price)
+        const url = (item as { url?: string }).url || ''
+        const title = (item as { name?: string }).name || ''
+        if (title && url.includes('/itm/') && Number.isFinite(price) && price > 0) {
+          sales.push({ title, price, soldAt: null, url: url.split('?')[0], platform: 'eBay', imageUrl: (item as { image?: string }).image || null })
+        }
+      }
+    } catch {
+      // Fall through to markup parsing.
+    }
   }
-  return sales
+  const blocks = html.split(/<li\b[^>]*>/i).slice(1)
+  for (const block of blocks) {
+    const sale = saleFromBlock(block)
+    if (sale) sales.push(sale)
+  }
+  const seen = new Set<string>()
+  return sales.filter((sale) => {
+    if (seen.has(sale.url)) return false
+    seen.add(sale.url)
+    return true
+  })
 }
 
 export function ebayPageBlocked(status: number, html: string): boolean {

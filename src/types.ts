@@ -194,4 +194,5 @@ export interface AnalyzeRequest {
   images: string[]
   textOverride?: string
   textOnly?: string
+  lockedSet?: { year: string; manufacturer: string; setName: string; sport: string; label: string }
 }
