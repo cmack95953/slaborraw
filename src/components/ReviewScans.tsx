@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronLeft, X } from 'lucide-react'
-import { scanHeader } from '../lib/cardLabel'
+import { needsSetCheck, scanHeader } from '../lib/cardLabel'
 import { marketPrice } from '../lib/collection'
 import { formatMoney } from '../lib/roi'
-import type { QueueCard } from '../types'
+import type { QueueCard, SetCandidate } from '../types'
 import { SwipeRow } from './SwipeRow'
 import { TraitBadges } from './TraitBadges'
 
@@ -17,6 +17,8 @@ export function ReviewScans({
   onAddToCollection,
   onVariant,
   onEditSet,
+  onPickSet,
+  onConfirmBack,
 }: {
   cards: QueueCard[]
   onBack: () => void
@@ -27,6 +29,8 @@ export function ReviewScans({
   onAddToCollection: () => void
   onVariant: (id: string) => void
   onEditSet: (id: string) => void
+  onPickSet: (id: string, candidate: SetCandidate) => void
+  onConfirmBack: (id: string) => void
 }) {
   const [openId, setOpenId] = useState<string | null>(null)
   const items = cards.reduce((sum, card) => sum + card.quantity, 0)
@@ -60,6 +64,7 @@ export function ReviewScans({
                   <div className="flex items-center gap-2">
                     <p className="truncate font-semibold">{card.status === 'error' ? 'Could not identify' : id?.playerOrPokemon || card.previewName || card.stageLabel || 'Scanning'}</p>
                     <TraitBadges card={id} />
+                    {needsSetCheck(card) ? <span className="rounded-full bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Check set</span> : null}
                   </div>
                   <button type="button" onClick={() => onEditSet(card.id)} className="truncate text-left text-xs text-teal-200">
                     {card.awaitingBack ? 'Flip it — scan the back' : scanHeader(id ?? null)}
@@ -83,6 +88,20 @@ export function ReviewScans({
                   <ChevronDown size={16} className={`mx-auto ${expanded ? 'rotate-180' : ''}`} />
                 </button>
               </div>
+              {needsSetCheck(card) && id?.candidateSets?.length ? (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {id.candidateSets.slice(0, 3).map((candidate) => (
+                    <button key={candidate.label} type="button" onClick={() => onPickSet(card.id, candidate)} className="rounded-full bg-white/10 px-2 py-1 text-[11px] text-white">
+                      {candidate.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {needsSetCheck(card) && card.images.length < 2 ? (
+                <button type="button" onClick={() => onConfirmBack(card.id)} className="mt-2 h-8 rounded-full border border-white/15 px-3 text-[11px] font-semibold text-slate-200">
+                  Scan back to confirm
+                </button>
+              ) : null}
               {expanded ? (
                 <p className="mt-2 text-xs text-slate-300">
                   {card.analysis?.identification.slabbed ? 'Graded slab' : 'Raw card'} · {card.stageLabel || card.status}
