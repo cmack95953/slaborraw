@@ -257,7 +257,10 @@ export async function publishEbayListing(passcode: string, syncKey: string, list
   return { listingId: data?.listingId || '' }
 }
 
-export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps']> {
+export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps'] & { sales?: RecentSale[]; source?: string }> {
+  const { priceOnDevice } = await import('./deviceSold')
+  const device = await priceOnDevice(identification)
+  if (device) return device
   const response = await fetch(`${API_URL}/reprice`, {
     method: 'POST',
     headers: {
@@ -266,9 +269,10 @@ export async function repriceCard(passcode: string, identification: CardIdentifi
     },
     body: JSON.stringify({ identification }),
   })
-  const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps']; error?: string } | null
+  const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps'] & { sales?: RecentSale[]; source?: string }; error?: string } | null
   if (!response.ok || !data?.comps) throw new ApiError(data?.error || 'Pricing failed. Tap Retry.', response.status)
-  return data.comps
+  const source = data.comps.source === 'ebay-insights' ? 'eBay sold' : data.comps.raw.saleCount ? 'eBay sold (via search)' : undefined
+  return { ...data.comps, source }
 }
 
 export async function analyzeCard(

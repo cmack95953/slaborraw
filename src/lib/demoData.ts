@@ -41,14 +41,14 @@ export const DEMO_ANALYSES: CardAnalysis[] = [
       psa9: {
         average: 510,
         saleCount: 3,
-        sourceTag: 'estimated',
-        estimationMethod: 'Adjacent /25 Orange Chrome sales plus raw × 1.2 PSA 9 multiplier.',
+        sourceTag: 'exact',
+        estimationMethod: null,
       },
       psa10: {
         average: 1450,
         saleCount: 2,
-        sourceTag: 'estimated',
-        estimationMethod: 'Adjacent print-run PSA 10s and raw × 3.4 gem multiplier for a star rookie.',
+        sourceTag: 'exact',
+        estimationMethod: null,
       },
       confidence: 'medium',
       sourceUrls: [

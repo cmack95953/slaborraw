@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronLeft, X } from 'lucide-react'
 import { needsSetCheck, scanHeader } from '../lib/cardLabel'
-import { marketPrice } from '../lib/collection'
+import { cardsWithoutSales, marketPrice, priceSourceLabel } from '../lib/collection'
 import { formatMoney } from '../lib/roi'
 import type { QueueCard, SetCandidate } from '../types'
 import { SwipeRow } from './SwipeRow'
@@ -35,6 +35,7 @@ export function ReviewScans({
   const [openId, setOpenId] = useState<string | null>(null)
   const items = cards.reduce((sum, card) => sum + card.quantity, 0)
   const total = cards.reduce((sum, card) => sum + (marketPrice(card) ?? 0) * card.quantity, 0)
+  const withoutSales = cardsWithoutSales(cards)
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#0b1220] text-white">
@@ -70,7 +71,8 @@ export function ReviewScans({
                     {card.awaitingBack ? 'Flip it — scan the back' : scanHeader(id ?? null)}
                   </button>
                   <div className="flex items-center gap-2">
-                    <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
+                    <p className="text-sm text-teal-200">{card.status === 'error' ? card.error || 'Retry or search manually' : card.pricePending ? 'Looking up…' : marketPrice(card) == null ? 'No sales found' : `MKT ${formatMoney(marketPrice(card), 2)}`}</p>
+                    {!card.pricePending && card.status !== 'error' ? <p className="text-[11px] text-slate-400">{priceSourceLabel(card)}</p> : null}
                     <button type="button" onClick={() => onVariant(card.id)} className="text-[10px] font-semibold text-slate-300">Variant</button>
                   </div>
                 </div>
@@ -118,7 +120,7 @@ export function ReviewScans({
       <footer className="absolute inset-x-0 bottom-0 border-t border-white/10 bg-[#0f172a] px-4 pt-3 safe-bottom">
         <div className="mb-3 flex justify-between text-sm">
           <span>ITEMS {items}</span>
-          <span>MARKET TOTAL {formatMoney(total, 2)}</span>
+          <span>MARKET TOTAL {formatMoney(total, 2)}{withoutSales ? ` · ${withoutSales} without sales` : ''}</span>
         </div>
         <div className="mb-3 grid grid-cols-2 gap-2">
           <button type="button" onClick={onCreateLot} disabled={!cards.length} className="h-12 rounded-2xl border border-white/15 text-sm font-semibold disabled:opacity-40">

@@ -2,9 +2,12 @@ import { fetchHeldPrice, heldGradeLabel } from './pipeline'
 
 interface RefreshEnv {
   SLABORRAW_KV?: KVNamespace
-  XAI_API_KEY: string
+  XAI_API_KEY?: string
   RESEARCH_MODEL?: string
   MODEL?: string
+  EBAY_CLIENT_ID?: string
+  EBAY_CLIENT_SECRET?: string
+  EBAY_ENV?: string
 }
 
 interface StoredCard {
@@ -58,26 +61,17 @@ export async function refreshStoredCard(env: RefreshEnv, keyHash: string, record
 
   const id = card.analysis.identification
   const gradeLabel = card.holdingLabel || heldGradeLabel(id)
-  const query = [
-    id.year,
-    id.setName,
-    id.playerOrPokemon,
-    id.officialParallel,
-    id.isAuto ? 'Auto' : '',
-    id.isRelic ? (id.relicType === 'patch' ? 'Patch' : 'Relic') : '',
-    id.cardNumber,
-    id.printRun,
-  ]
-    .filter(Boolean)
-    .join(' ')
-  const result = await fetchHeldPrice(
-    {
-      apiKey: env.XAI_API_KEY,
-      researchModel: env.RESEARCH_MODEL || env.MODEL || 'grok-4.20-0309-non-reasoning',
-    },
-    query,
-    gradeLabel || 'Raw',
-  )
+  const result = await fetchHeldPrice(env, {
+    year: id.year,
+    setName: id.setName,
+    playerOrPokemon: id.playerOrPokemon,
+    officialParallel: id.officialParallel,
+    printRun: id.printRun,
+    cardNumber: id.cardNumber,
+    isAuto: id.isAuto,
+    isRelic: id.isRelic,
+    relicType: id.relicType,
+  }, gradeLabel || 'Raw')
   if (result.comp.average == null) {
     return { ok: false, status: 502, error: 'Held-grade price unavailable', remaining: remainingBefore }
   }

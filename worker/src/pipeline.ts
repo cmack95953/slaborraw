@@ -1,26 +1,20 @@
 import { z } from 'zod'
 import {
   CHECKLIST_JSON_SCHEMA,
-  GRADED_COMPS_JSON_SCHEMA,
   IDENTIFY_JSON_SCHEMA,
-  RAW_COMPS_JSON_SCHEMA,
-  REPRICE_JSON_SCHEMA,
   cardAnalysisSchema,
-  priceCompSchema,
-  HELD_PRICE_JSON_SCHEMA,
   type CardAnalysis,
 } from './schema'
 import {
   CHECKLIST_PROMPT,
   EVIDENCE_PROMPT,
-  GRADED_COMPS_PROMPT,
-  RAW_COMPS_PROMPT,
   SET_VERIFY_PROMPT,
   cardQuery,
 } from './prompt'
 import { callGrok, extractJson, type JsonSchemaFormat } from './xai'
-import { fillFromRaw, labelNoPsaSales, missingPrice, NO_PSA_SALES } from './compsFallback'
 import { applySetDecision, type SetEvidence } from './setVerify'
+import { correctCardYear } from './cardYear'
+import { fetchSoldSales, priceFromSoldSales, type EbaySoldEnv } from './soldComps'
 
 const identificationSchema = cardAnalysisSchema.shape.identification
 
@@ -29,24 +23,11 @@ const checklistSchema = identificationSchema.extend({
   notes: z.array(z.string()),
 })
 
-const rawResultSchema = priceCompSchema.extend({
-  sourceUrls: z.array(z.string()),
-  notes: z.array(z.string()),
-})
-
-const gradedResultSchema = z.object({
-  psa9: priceCompSchema,
-  psa10: priceCompSchema,
-  confidence: z.enum(['high', 'medium', 'low']),
-  sourceUrls: z.array(z.string()),
-  marketNotes: z.array(z.string()),
-})
-
 const UNAVAILABLE_COMP = {
   average: null,
   saleCount: 0,
-  sourceTag: 'estimated' as const,
-  estimationMethod: 'Unavailable',
+  sourceTag: 'exact' as const,
+  estimationMethod: 'No sales found',
 }
 
 export type StageName = 'identifying' | 'checklist' | 'raw' | 'graded' | 'calculating'
@@ -76,7 +57,7 @@ function blankField(value: string | null | undefined): boolean {
 
 function cleanIdentification(card: CardAnalysis['identification']): CardAnalysis['identification'] {
   const clean = (value: string | null | undefined) => (blankField(value) ? '' : (value ?? '').trim())
-  return {
+  return correctCardYear({
     ...card,
     year: clean(card.year),
     manufacturer: clean(card.manufacturer),
@@ -84,7 +65,7 @@ function cleanIdentification(card: CardAnalysis['identification']): CardAnalysis
     cardNumber: clean(card.cardNumber),
     playerOrPokemon: clean(card.playerOrPokemon),
     officialParallel: blankField(card.officialParallel) ? null : card.officialParallel,
-  }
+  })
 }
 
 function shouldAskForBack(card: CardAnalysis['identification'], imageCount: number, textOnly: boolean): boolean {
@@ -103,6 +84,7 @@ export interface PipelineInput {
   cacheKey?: string
   kv?: KVNamespace
   searchBudget?: { left: number }
+  ebay?: EbaySoldEnv
 }
 
 export interface PipelineEvent {
@@ -155,16 +137,17 @@ export async function runPipeline(
   if (identified.card.slabbed) {
     const heldLabel = heldGradeLabel(identified.card)
     emit({ type: 'stage', stage: 'graded', label: `${heldLabel} comps` })
-    const checklist = identified.card.setConfidence === 'high'
-      ? { card: identified.card, url: null, notes: [], citations: [], ms: 0, unavailable: false }
-      : canSearch(input) ? await verifyChecklist(takeSearch(input), identified.card, query) : { card: identified.card, url: null, notes: [], citations: [], ms: 0, unavailable: true }
-    const held = canSearch(input) ? await fetchHeldPrice(takeSearch(input), query, heldLabel) : { comp: UNAVAILABLE_COMP, urls: [], notes: [], citations: [], ms: 0, unavailable: true }
+  const checklist = identified.card.setConfidence === 'high'
+    ? { card: identified.card, url: null, notes: [], citations: [], ms: 0, unavailable: false }
+    : canSearch(input) ? await verifyChecklist(takeSearch(input), identified.card, query) : { card: identified.card, url: null, notes: [], citations: [], ms: 0, unavailable: true }
+  const heldCard = correctCardYear(keepTraits(checklist.card, identified.card))
+  const held = await fetchHeldPrice(input.ebay ?? {}, heldCard, heldLabel)
     timings.checklist = checklist.ms
     timings.held = held.ms
     emit({ type: 'partial', comps: heldPartial(identified.card, held.comp) })
     emit({ type: 'stage', stage: 'calculating', label: 'Calculating' })
     const identification = {
-      ...keepTraits(checklist.card, identified.card),
+      ...correctCardYear(keepTraits(checklist.card, identified.card)),
       slabbed: true,
       grader: identified.card.grader,
       grade: identified.card.grade,
@@ -190,25 +173,19 @@ export async function runPipeline(
   const checklist = identified.card.setConfidence === 'high'
     ? { card: identified.card, url: null as string | null, notes: [] as string[], citations: [] as string[], ms: 0, unavailable: false }
     : canSearch(input) ? await verifyChecklist(takeSearch(input), identified.card, query) : { card: identified.card, url: null as string | null, notes: [] as string[], citations: [] as string[], ms: 0, unavailable: true }
-  const priced = await fetchScanComps(input, query)
+  const pricedCard = correctCardYear(keepTraits(checklist.card, identified.card))
+  const priced = await fetchScanComps(input, pricedCard)
   const raw = { comp: priced.raw, urls: priced.urls, notes: priced.notes, citations: priced.citations, ms: priced.ms, unavailable: priced.raw.average == null }
   const graded = { psa9: priced.psa9, psa10: priced.psa10, confidence: priced.confidence, urls: priced.urls, notes: priced.notes, citations: priced.citations, ms: priced.ms, unavailable: priced.psa9.average == null && priced.psa10.average == null }
   timings.checklist = checklist.ms
   timings.raw = raw.ms
   timings.graded = graded.ms
 
-  const filled = await fillMissingPrices(input, cardQuery(keepTraits(checklist.card, identified.card)), raw, graded)
-  raw.comp = filled.raw
-  graded.psa9 = filled.psa9
-  graded.psa10 = filled.psa10
-  raw.notes = filled.rawNotes
-  graded.notes = filled.gradedNotes
-
   emit({ type: 'partial', comps: { raw: raw.comp } })
   emit({ type: 'partial', comps: { psa9: graded.psa9, psa10: graded.psa10 } })
   emit({ type: 'stage', stage: 'calculating', label: 'Calculating' })
 
-  const identification = keepTraits(checklist.card, identified.card)
+  const identification = correctCardYear(keepTraits(checklist.card, identified.card))
   const analysis: CardAnalysis = {
     identification,
     psaEntryString: '',
@@ -233,7 +210,7 @@ export async function runPipeline(
         ...graded.citations,
       ]),
       marketNotes: uniqueNotes([
-        graded.notes.includes(NO_PSA_SALES) || raw.notes.includes(NO_PSA_SALES) ? NO_PSA_SALES : '',
+        raw.comp.average == null ? 'No sales found' : '',
         ...checklist.notes,
         ...raw.notes,
         ...graded.notes,
@@ -496,72 +473,13 @@ function takeSearch(input: PipelineInput): PipelineInput {
   return input
 }
 
-async function fetchScanComps(input: PipelineInput, query: string) {
-  const cacheKey = `comps:${query}`.toLowerCase()
-  if (input.kv) {
-    const cached = await input.kv.get(cacheKey)
-    if (cached) return JSON.parse(cached) as { raw: CardAnalysis['comps']['raw']; psa9: CardAnalysis['comps']['psa9']; psa10: CardAnalysis['comps']['psa10']; confidence: 'high' | 'medium' | 'low'; urls: string[]; notes: string[]; citations: string[]; ms: number }
-  }
-  if (!canSearch(input)) {
-    return { raw: UNAVAILABLE_COMP, psa9: UNAVAILABLE_COMP, psa10: UNAVAILABLE_COMP, confidence: 'low' as const, urls: [], notes: [], citations: [], ms: 0 }
-  }
-  takeSearch(input)
+async function fetchScanComps(input: PipelineInput, card: CardAnalysis['identification']) {
   try {
-    const comps = await fetchVariantComps(input, query)
-    const result = { raw: comps.raw, psa9: comps.psa9, psa10: comps.psa10, confidence: comps.confidence, urls: comps.sourceUrls, notes: comps.marketNotes, citations: [] as string[], ms: 0 }
-    if (input.kv) await input.kv.put(cacheKey, JSON.stringify(result), { expirationTtl: 60 * 60 * 12 })
-    return result
+    const comps = await priceFromSoldSales(card, { ...(input.ebay ?? {}), XAI_API_KEY: input.ebay?.XAI_API_KEY || input.apiKey, RESEARCH_MODEL: input.researchModel, SLABORRAW_KV: input.kv })
+    return { raw: comps.raw, psa9: comps.psa9, psa10: comps.psa10, confidence: comps.confidence, urls: comps.sourceUrls, notes: comps.marketNotes, citations: [] as string[], ms: 0 }
   } catch {
     return { raw: UNAVAILABLE_COMP, psa9: UNAVAILABLE_COMP, psa10: UNAVAILABLE_COMP, confidence: 'low' as const, urls: [], notes: [], citations: [], ms: 0 }
   }
-}
-
-async function fillMissingPrices(
-  input: PipelineInput,
-  query: string,
-  raw: Awaited<ReturnType<typeof fetchRaw>>,
-  graded: Awaited<ReturnType<typeof fetchGraded>>,
-) {
-  let rawComp = raw.comp
-  let psa9 = graded.psa9
-  let psa10 = graded.psa10
-  const rawNotes = [...raw.notes]
-  const gradedNotes = [...graded.notes]
-
-  if ((missingPrice(rawComp) || missingPrice(psa9) || missingPrice(psa10)) && canSearch(input)) {
-    takeSearch(input)
-    try {
-      const fallback = await callStructured({
-        apiKey: input.apiKey,
-        model: input.researchModel,
-        system: `Price this card when exact sold comps are thin or missing. Search sold listings first, then active listings, then comparable parallels or similar players. Never use memorized prices. If there are no PSA sales, still return estimated PSA 9 and PSA 10 prices and include "No PSA sales yet" in marketNotes. Do not return null averages when any sold listing, active listing, or comparable exists.`,
-        text: `Fill missing raw, PSA 9, and PSA 10 prices for: ${query}`,
-        search: true,
-        format: { name: 'reprice', schema: REPRICE_JSON_SCHEMA },
-        schema: repriceSchema,
-      })
-      if (missingPrice(rawComp) && fallback.data.raw.average != null) rawComp = fallback.data.raw
-      if (missingPrice(psa9) && fallback.data.psa9.average != null) psa9 = fallback.data.psa9
-      if (missingPrice(psa10) && fallback.data.psa10.average != null) psa10 = fallback.data.psa10
-      rawNotes.push(...fallback.data.marketNotes)
-      gradedNotes.push(...fallback.data.marketNotes)
-    } catch {
-      // Keep the first-pass comps and estimate below when a raw price exists.
-    }
-  }
-
-  const estimated = fillFromRaw(rawComp, psa9, psa10)
-  if (estimated.filled) {
-    psa9 = labelNoPsaSales(estimated.psa9, 'raw comps')
-    psa10 = labelNoPsaSales(estimated.psa10, 'raw comps')
-    gradedNotes.push(NO_PSA_SALES)
-  } else if (missingPrice(graded.psa9) || missingPrice(graded.psa10)) {
-    if (!missingPrice(psa9)) psa9 = labelNoPsaSales(psa9, psa9.estimationMethod || 'available listings')
-    if (!missingPrice(psa10)) psa10 = labelNoPsaSales(psa10, psa10.estimationMethod || 'available listings')
-    gradedNotes.push(NO_PSA_SALES)
-  }
-
-  return { raw: rawComp, psa9, psa10, rawNotes, gradedNotes }
 }
 
 async function verifyChecklist(
@@ -638,57 +556,28 @@ export function heldGradeLabel(card: { slabbed?: boolean; grader?: string | null
   return `${grader} ${card.grade ?? ''}`.trim()
 }
 
-const repriceSchema = z.object({
-  raw: priceCompSchema,
-  psa9: priceCompSchema,
-  psa10: priceCompSchema,
-  confidence: z.enum(['high', 'medium', 'low']),
-  sourceUrls: z.array(z.string()),
-  marketNotes: z.array(z.string()),
-})
-
-export async function fetchVariantComps(input: Pick<PipelineInput, 'apiKey' | 'researchModel'>, query: string) {
-  const result = await callStructured({
-    apiKey: input.apiKey,
-    model: input.researchModel,
-    system: `Search live sold listings for this exact card. Return raw, PSA 9, and PSA 10 prices in one JSON object. Use eBay sold listings, 130point, PriceCharting, and PSA Auction Prices. Never use memorized prices. If the query includes Auto, Patch, or Relic, use only those autograph or memorabilia comps, never the non-auto parallel.`,
-    text: `Price this exact card, raw and graded: ${query}`,
-    search: true,
-    format: { name: 'reprice', schema: REPRICE_JSON_SCHEMA },
-    schema: repriceSchema,
-  })
-  const filled = fillFromRaw(result.data.raw, result.data.psa9, result.data.psa10)
-  return {
-    ...result.data,
-    psa9: filled.filled ? labelNoPsaSales(filled.psa9, 'raw comps') : result.data.psa9,
-    psa10: filled.filled ? labelNoPsaSales(filled.psa10, 'raw comps') : result.data.psa10,
-    marketNotes: filled.filled ? [...result.data.marketNotes, NO_PSA_SALES] : result.data.marketNotes,
-  }
+export async function fetchVariantComps(card: CardAnalysis['identification'], env: EbaySoldEnv) {
+  return priceFromSoldSales(correctCardYear(card), env)
 }
 
-export async function fetchHeldPrice(input: Pick<PipelineInput, 'apiKey' | 'researchModel'>, query: string, gradeLabel: string) {
+export async function fetchHeldPrice(env: EbaySoldEnv, card: import('./soldComps').SoldCard, gradeLabel: string) {
+  const grade = /psa\s*10/i.test(gradeLabel) ? 'psa10' : /psa\s*9/i.test(gradeLabel) ? 'psa9' : 'raw'
   try {
-    const result = await callStructured({
-      apiKey: input.apiKey,
-      model: input.researchModel,
-      system: `Search live sold listings for this exact card in grade ${gradeLabel} only. Use eBay sold listings, 130point, PriceCharting, and Card Ladder if available. Never use memorized prices. Do not look up other grades. If the query includes Auto, Patch, or Relic, use only those autograph or memorabilia comps, never the non-auto parallel. Return the average sold price for ${gradeLabel}.`,
-      text: `Find live ${gradeLabel} sold comps for: ${query} ${gradeLabel}`,
-      search: true,
-      format: { name: 'held_price', schema: HELD_PRICE_JSON_SCHEMA },
-      schema: rawResultSchema,
-    })
+    const sales = await fetchSoldSales(correctCardYear(card), grade, env)
+    const prices = sales.map((sale) => sale.price)
+    const average = prices.length ? Math.round((prices.reduce((sum, price) => sum + price, 0) / prices.length) * 100) / 100 : null
     return {
       comp: {
-        average: result.data.average,
-        saleCount: result.data.saleCount,
-        sourceTag: result.data.sourceTag,
-        estimationMethod: result.data.estimationMethod,
+        average,
+        saleCount: prices.length,
+        sourceTag: 'exact' as const,
+        estimationMethod: average == null ? 'No sales found' : null,
       },
-      urls: result.data.sourceUrls,
-      notes: result.data.notes,
-      citations: result.citations,
-      ms: result.ms,
-      unavailable: false,
+      urls: sales.map((sale) => sale.url).filter(Boolean),
+      notes: average == null ? ['No sales found'] : [],
+      citations: [] as string[],
+      ms: 0,
+      unavailable: average == null,
     }
   } catch {
     return { comp: UNAVAILABLE_COMP, urls: [], notes: [], citations: [], ms: 0, unavailable: true }
@@ -713,77 +602,6 @@ function baseAnalysis(identification: CardAnalysis['identification'], comps: Car
       serialNumberedTo: identification.printRun?.replace(/^\//, '') ?? '',
     },
     comps,
-  }
-}
-
-async function fetchRaw(input: PipelineInput, query: string) {
-  try {
-    const result = await callStructured({
-      apiKey: input.apiKey,
-      model: input.researchModel,
-      system: RAW_COMPS_PROMPT,
-      text: `Find live raw sold comps for: ${query}`,
-      search: true,
-      format: { name: 'raw', schema: RAW_COMPS_JSON_SCHEMA },
-      schema: rawResultSchema,
-    })
-    return {
-      comp: {
-        average: result.data.average,
-        saleCount: result.data.saleCount,
-        sourceTag: result.data.sourceTag,
-        estimationMethod: result.data.estimationMethod,
-      },
-      urls: result.data.sourceUrls,
-      notes: result.data.notes,
-      citations: result.citations,
-      ms: result.ms,
-      unavailable: false,
-    }
-  } catch {
-    return {
-      comp: UNAVAILABLE_COMP,
-      urls: [],
-      notes: [],
-      citations: [],
-      ms: 0,
-      unavailable: true,
-    }
-  }
-}
-
-async function fetchGraded(input: PipelineInput, query: string) {
-  try {
-    const result = await callStructured({
-      apiKey: input.apiKey,
-      model: input.researchModel,
-      system: GRADED_COMPS_PROMPT,
-      text: `Find live PSA 9 and PSA 10 sold comps for: ${query}`,
-      search: true,
-      format: { name: 'graded', schema: GRADED_COMPS_JSON_SCHEMA },
-      schema: gradedResultSchema,
-    })
-    return {
-      psa9: result.data.psa9,
-      psa10: result.data.psa10,
-      confidence: result.data.confidence,
-      urls: result.data.sourceUrls,
-      notes: result.data.marketNotes,
-      citations: result.citations,
-      ms: result.ms,
-      unavailable: false,
-    }
-  } catch {
-    return {
-      psa9: UNAVAILABLE_COMP,
-      psa10: UNAVAILABLE_COMP,
-      confidence: 'low' as const,
-      urls: [],
-      notes: [],
-      citations: [],
-      ms: 0,
-      unavailable: true,
-    }
   }
 }
 

@@ -3,9 +3,9 @@ import { catalogParallels, genericParallels } from '../../worker/src/parallelCat
 import { cardQuery } from '../../worker/src/prompt'
 
 describe('set parallels', () => {
-  it('lists Blue RayWave /150 for 2025 Topps Chrome Football', () => {
+  it('lists Blue RayWave /150 for 2026 Topps Chrome Football', () => {
     const parallels = catalogParallels({
-      year: '2025',
+      year: '2026',
       manufacturer: 'Topps',
       setName: 'Chrome',
       sport: 'Football',
@@ -22,7 +22,7 @@ describe('set parallels', () => {
 
   it('puts the chosen parallel and serial into the comps query', () => {
     expect(cardQuery({
-      year: '2025',
+      year: '2026',
       manufacturer: 'Topps',
       setName: 'Chrome',
       playerOrPokemon: 'Mason Graham',
@@ -31,7 +31,7 @@ describe('set parallels', () => {
       printRun: '/150',
     })).toContain('Blue RayWave')
     expect(cardQuery({
-      year: '2025',
+      year: '2026',
       manufacturer: 'Topps',
       setName: 'Chrome',
       playerOrPokemon: 'Mason Graham',

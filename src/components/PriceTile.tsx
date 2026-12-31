@@ -32,7 +32,7 @@ export function PriceTile({
       ) : (
         <p className={`${large ? 'text-lg' : 'text-sm'} font-semibold text-white`}>{value == null ? '—' : formatMoney(value)}</p>
       )}
-      {note ? <p className="text-[10px] leading-3 text-amber-200">{note}</p> : tag ? <p className="text-[10px] text-slate-400">{tag === 'exact' ? 'Exact' : 'Estimated'}</p> : null}
+      {note ? <p className="text-[10px] leading-3 text-amber-200">{note}</p> : value == null ? <p className="text-[10px] text-slate-400">No sales found</p> : tag === 'exact' ? <p className="text-[10px] text-slate-400">eBay sold</p> : null}
     </>
   )
 

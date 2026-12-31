@@ -1,7 +1,6 @@
 import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './schema'
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
 import { runPipeline, fetchVariantComps, NeedsBackSignal, NeedsPickSignal, type PipelineEvent } from './pipeline'
-import { cardQuery } from './prompt'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
 import { rankSets, sportsNamedInQuery, type SetSuggestion } from './setCatalog'
@@ -277,16 +276,10 @@ export default {
       if (!allowRequest(ip)) return json({ error: 'Rate limit exceeded. Try again in a minute.' }, 429, cors)
       const body = (await request.json().catch(() => null)) as { identification?: CardAnalysis['identification'] } | null
       if (!body?.identification) return json({ error: 'Missing identification' }, 400, cors)
-      if (!env.XAI_API_KEY) return json({ error: 'Worker is missing XAI_API_KEY' }, 500, cors)
       try {
-        const comps = await fetchVariantComps(
-          {
-            apiKey: env.XAI_API_KEY,
-            researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
-          },
-          cardQuery(body.identification),
-        )
-        return json({ comps }, 200, cors)
+        const priced = await fetchVariantComps(body.identification, env)
+        const { sales, ...comps } = priced
+        return json({ comps: { ...comps, sales } }, 200, cors)
       } catch (error) {
         const rawMessage = error instanceof Error ? error.message : 'Reprice failed'
         return json({ error: friendlyXaiError(502, rawMessage) }, 502, cors)
@@ -321,7 +314,7 @@ export default {
 
       const { images, textOverride, textOnly } = parsed.data
       const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? `v6:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
+        ? `v8:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
         : ''
 
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {
@@ -356,6 +349,7 @@ export default {
         cacheKey,
         kv: env.SLABORRAW_KV,
         searchBudget: { left: 3 },
+        ebay: env,
       }
 
       if (!wantsStream) {
