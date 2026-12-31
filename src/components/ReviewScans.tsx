@@ -1,3 +1,4 @@
+import { CardImage } from './CardImage'
 import { useState } from 'react'
 import { ChevronDown, ChevronLeft, X } from 'lucide-react'
 import { fullSetName, needsSetCheck, scanHeader } from '../lib/cardLabel'
@@ -58,7 +59,7 @@ export function ReviewScans({
             <article className="rounded-2xl bg-[#1e293b] p-3">
               <div className="flex items-center gap-3">
                 <button type="button" onClick={() => onOpen(card.id)} className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0f172a]">
-                  {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+                  <CardImage src={card.images[0]} />
                   {card.stockImage ? <span className="absolute inset-x-0 bottom-0 bg-black/70 text-center text-[8px] font-semibold text-slate-100">Stock image</span> : null}
                 </button>
                 <div className="min-w-0 flex-1">

@@ -1,3 +1,4 @@
+import { CardImage } from './CardImage'
 import { useMemo, useRef, useState } from 'react'
 import { computeRoi, formatMoney } from '../lib/roi'
 import { computeVerdict } from '../lib/verdict'
@@ -155,7 +156,7 @@ function HistoryRow({
     >
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <div className="h-16 w-12 overflow-hidden rounded-lg bg-[#0f172a]">
-          {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+          <CardImage src={card.images[0]} />
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-white">{card.analysis?.identification.playerOrPokemon || card.previewName || 'Card'}</p>

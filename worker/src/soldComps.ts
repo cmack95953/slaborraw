@@ -121,6 +121,33 @@ export function soldQuery(card: SoldCard, grade?: 'raw' | 'psa9' | 'psa10'): str
   return base
 }
 
+/** Query variants for sold search: RayWave/Wave spellings both ways, with and without the card number. */
+export function soldQueryVariants(card: SoldCard, grade?: 'raw' | 'psa9' | 'psa10'): string[] {
+  const primary = soldQuery(card, grade)
+  const out: string[] = [primary]
+  const add = (q: string) => {
+    const clean = q.replace(/\s+/g, ' ').trim()
+    if (clean && !out.some((item) => item.toLowerCase() === clean.toLowerCase())) out.push(clean)
+  }
+  if (/raywave/i.test(primary)) {
+    add(primary.replace(/raywave/gi, 'Ray Wave'))
+    add(primary.replace(/raywave/gi, 'Wave'))
+  } else if (/\bwave\b/i.test(primary)) {
+    add(primary.replace(/\bwave\b/gi, 'RayWave'))
+  }
+  const number = (card.cardNumber ?? '').replace(/^#/, '').trim()
+  const parallel = hobbyParallel(card.officialParallel) ?? card.officialParallel
+  const player = card.playerOrPokemon ?? ''
+  if (number && parallel && player && !primary.includes('#' + number)) {
+    add(primary.replace(player, player + ' #' + number))
+  }
+  if (parallel && /raywave|wave/i.test(parallel)) {
+    const noColor = primary.replace(/\b(blue|green|purple|gold|orange|black|red|white)\s+(raywave|ray wave|wave)\b/i, '$2')
+    if (noColor !== primary) add(noColor)
+  }
+  return out.slice(0, 4)
+}
+
 export function ebaySoldSearchUrl(query: string): string {
   const params = new URLSearchParams({
     _nkw: query,
@@ -462,17 +489,37 @@ export async function fetchSoldSales(
   return result.sales
 }
 
+export interface SoldLookupDebug {
+  grade: 'raw' | 'psa9' | 'psa10'
+  queries: string[]
+  attempts: Array<{ query: string; returned: number; kept: number }>
+  cached: boolean
+  source: SoldSource
+}
+
 export async function lookupSoldSales(
   card: SoldCard,
   grade: 'raw' | 'psa9' | 'psa10',
   env: EbaySoldEnv,
+  debug?: SoldLookupDebug,
 ): Promise<{ sales: SoldSale[]; source: SoldSource }> {
-  const query = soldQuery(card, grade)
-  const cacheKey = `sold:v5:${grade}:${query}`.toLowerCase()
+  const queries = soldQueryVariants(card, grade)
+  const query = queries[0]!
+  if (debug) {
+    debug.grade = grade
+    debug.queries = queries
+  }
+  const cacheKey = `sold:v6:${grade}:${query}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as { sales: SoldSale[]; source: SoldSource }
-    if (parsed.sales?.length) return parsed
+    if (parsed.sales?.length) {
+      if (debug) {
+        debug.cached = true
+        debug.source = parsed.source
+      }
+      return parsed
+    }
   }
 
   const insights = await insightsSales(query, env)
@@ -480,24 +527,35 @@ export async function lookupSoldSales(
   if (insightMatches.length) {
     const found = { sales: insightMatches, source: 'ebay-insights' as const }
     if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 6 })
+    if (debug) debug.source = found.source
     return found
   }
 
-  const listed = qualify(await xaiListingSales(query, grade, env), card, grade)
+  // Try the query variants together; keep only listings that match the exact card.
+  const results = await Promise.all(queries.map((variant) => xaiListingSales(variant, grade, env)))
+  const merged: SoldSale[] = []
+  results.forEach((sales, index) => {
+    if (debug) debug.attempts.push({ query: queries[index]!, returned: sales.length, kept: qualify(sales, card, grade).length })
+    merged.push(...sales)
+  })
+  const listed = qualify(merged, card, grade)
   if (listed.length) {
     const found = { sales: listed, source: 'xai-listings' as const }
     if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 6 })
+    if (debug) debug.source = found.source
     return found
   }
 
+  if (debug) debug.source = 'none'
   return { sales: [], source: 'none' }
 }
 
 export async function priceFromSoldSales(card: SoldCard, env: EbaySoldEnv) {
+  const debug: SoldLookupDebug[] = (['raw', 'psa9', 'psa10'] as const).map((grade) => ({ grade, queries: [], attempts: [], cached: false, source: 'none' as SoldSource }))
   const [rawLookup, psa9Lookup, psa10Lookup] = await Promise.all([
-    lookupSoldSales(card, 'raw', env),
-    lookupSoldSales(card, 'psa9', env),
-    lookupSoldSales(card, 'psa10', env),
+    lookupSoldSales(card, 'raw', env, debug[0]),
+    lookupSoldSales(card, 'psa9', env, debug[1]),
+    lookupSoldSales(card, 'psa10', env, debug[2]),
   ])
   const rawSales = rawLookup.sales
   const raw = compFromSales(rawSales)
@@ -512,5 +570,6 @@ export async function priceFromSoldSales(card: SoldCard, env: EbaySoldEnv) {
     marketNotes: raw.saleCount ? [`Sold source: ${rawLookup.source}`] : ['No sales found'],
     sales: rawSales,
     source: rawLookup.source,
+    debug,
   }
 }

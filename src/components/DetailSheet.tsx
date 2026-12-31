@@ -13,6 +13,8 @@ import { Sheet } from './Sheet'
 import { TraitBadges } from './TraitBadges'
 import { VerdictBadge } from './VerdictBadge'
 import { PregradePanel } from './PregradePanel'
+import { CardImage } from './CardImage'
+import { PriceDetails } from './PriceDetails'
 
 export function DetailSheet({
   card,
@@ -58,11 +60,11 @@ export function DetailSheet({
 
   return (
     <Sheet open={Boolean(card)} title={card?.previewName || analysis?.identification.playerOrPokemon || 'Card'} onClose={onClose}>
-      {card?.images[0] ? (
+      {card ? (
         <div className="mb-3 flex justify-center">
-          <div className="relative">
-            <img src={card.images[0]} alt="" className="h-52 w-[148px] rounded-2xl object-cover ring-1 ring-white/10" />
-            {card.stockImage ? <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">Stock image</span> : null}
+          <div className="relative h-52 w-[148px] overflow-hidden rounded-2xl bg-[#0f172a] ring-1 ring-white/10">
+            <CardImage src={card.images[0]} />
+            {card.stockImage && card.images[0] ? <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">Stock image</span> : null}
           </div>
         </div>
       ) : null}
@@ -123,12 +125,25 @@ export function DetailSheet({
         </>
       ) : null}
       {analysis ? (
-        <button type="button" onClick={onVariant} className="mb-3 flex items-center gap-2 text-sm text-teal-200">
-          {analysis.identification.officialParallel || analysis.identification.subsetInsert || 'Base'}
-          {analysis.identification.printRun ? ` ${analysis.identification.printRun}` : ''}
-          {analysis.identification.isAuto ? ' Auto' : ''}
-          <TraitBadges card={analysis.identification} />
+        onVariant ? (
+        <button
+          type="button"
+          onClick={onVariant}
+          aria-label="Change variant"
+          className="mb-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-teal-300/30 bg-teal-300/10 px-3 py-2 text-left text-sm text-teal-100"
+        >
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-xs text-slate-400">Variant</span>
+            <span className="font-semibold">
+              {analysis.identification.officialParallel || analysis.identification.subsetInsert || 'Base'}
+              {analysis.identification.printRun ? ` ${analysis.identification.printRun}` : ''}
+              {analysis.identification.isAuto ? ' Auto' : ''}
+            </span>
+            <TraitBadges card={analysis.identification} />
+          </span>
+          <span className="shrink-0 text-xs font-semibold text-teal-200">Change ›</span>
         </button>
+        ) : null
       ) : null}
       {analysis?.identification.decisionSteps ? (
         <div className="mb-3 rounded-2xl border border-white/10 bg-[#0f172a] px-3 py-2 text-xs text-slate-300">
@@ -169,6 +184,7 @@ export function DetailSheet({
           <PriceTile large label="PSA 10" grade="psa10" value={analysis.comps.psa10.average} note={psaPriceNote(analysis.comps.psa10, 'psa10')} tag={analysis.comps.psa10.sourceTag} onOpen={onPrice} />
         </div>
       ) : null}
+      {analysis ? <PriceDetails /> : null}
       {roi && !analysis?.identification.slabbed ? (
         <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
           <div className="rounded-2xl bg-[#0f172a] p-3">Net 10<div className="font-semibold text-white">{formatMoney(roi.netPsa10)}</div></div>

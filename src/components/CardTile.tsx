@@ -1,3 +1,4 @@
+import { CardImage } from './CardImage'
 import { motion, useReducedMotion } from 'framer-motion'
 import { formatPsaEntryString } from '../lib/psaFormatter'
 import { computeRoi, formatMoney } from '../lib/roi'
@@ -46,7 +47,7 @@ export function CardTile({
       <div className="flex gap-3">
         <button type="button" onClick={onOpen} className="relative h-[112px] w-[80px] shrink-0 overflow-hidden rounded-[14px] bg-[#0f172a] ring-1 ring-white/10">
           {card.images[0] ? (
-            <img src={card.images[0]} alt="" className="h-full w-full object-cover" />
+            <CardImage src={card.images[0]} />
           ) : (
             <div className="skeleton h-full w-full" />
           )}

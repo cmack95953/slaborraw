@@ -1,3 +1,4 @@
+import { CardImage } from './CardImage'
 import { formatMoney } from '../lib/roi'
 import { verifyLinks } from '../lib/searchLinks'
 import type { CardAnalysis, CardIdentification } from '../types'
@@ -12,6 +13,7 @@ export function CardLookupPage({
   busy,
   onBack,
   onAdd,
+  onVariant,
 }: {
   identification: CardIdentification
   imageUrl: string | null
@@ -22,6 +24,7 @@ export function CardLookupPage({
   busy: boolean
   onBack: () => void
   onAdd: () => void
+  onVariant?: () => void
 }) {
   const links = verifyLinks(identification)
   const gradeValue = identification.slabbed
@@ -35,12 +38,19 @@ export function CardLookupPage({
       <button type="button" onClick={onBack} className="text-sm text-slate-300">Back</button>
       <div className="mt-3 flex gap-3">
         <div className="relative h-40 w-28 shrink-0 overflow-hidden rounded-2xl bg-[#1e293b]">
-          {imageUrl ? <img src={imageUrl} alt="" className="h-full w-full object-cover" /> : null}
+          <CardImage src={imageUrl} />
           {stockImage ? <span className="absolute inset-x-0 top-0 bg-black/70 text-center text-[9px] font-semibold text-white">Stock image</span> : null}
         </div>
         <div className="min-w-0">
           <h1 className="text-xl font-semibold text-white">{identification.playerOrPokemon}</h1>
           <p className="mt-1 text-sm text-teal-200">{[identification.year, identification.setName, identification.cardNumber ? `#${identification.cardNumber}` : ''].filter(Boolean).join(' ')}</p>
+          {onVariant ? (
+            <button type="button" onClick={onVariant} aria-label="Change variant" className="mt-2 flex min-h-11 items-center gap-2 rounded-xl border border-teal-300/30 bg-teal-300/10 px-3 py-2 text-left text-sm text-teal-100">
+              <span className="text-xs text-slate-400">Variant</span>
+              <span className="font-semibold">{identification.officialParallel || identification.subsetInsert || 'Base'}{identification.printRun ? ` ${identification.printRun}` : ''}</span>
+              <span className="text-xs font-semibold text-teal-200">Change ›</span>
+            </button>
+          ) : null}
           {identification.slabbed ? <p className="mt-2 text-sm text-white">{identification.grader} {identification.grade} · Cert {identification.certNumber}</p> : null}
           <p className="mt-2 text-lg font-semibold text-white">{busy ? 'Pricing…' : formatMoney(gradeValue ?? null)}</p>
         </div>

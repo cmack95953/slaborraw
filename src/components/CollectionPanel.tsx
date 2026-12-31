@@ -1,3 +1,4 @@
+import { CardImage } from './CardImage'
 import { useMemo, useState } from 'react'
 import { formatMoney } from '../lib/roi'
 import { changeSinceLastRefresh, heldGradeLabel, latestPriceUpdate, priceForHolding } from '../lib/collection'
@@ -161,8 +162,8 @@ export function CollectionPanel({
           <SwipeRow key={card.id} onDelete={() => onRemove(card.id)} className="rounded-2xl">
           <button type="button" onClick={() => onOpen(card.id)} className="w-full rounded-2xl bg-[#1e293b] p-2 text-left">
             <div className="relative aspect-[2.5/3.5] overflow-hidden rounded-xl bg-[#0f172a]">
-              {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
-              {card.stockImage ? <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[9px] font-semibold text-slate-100">Stock image</span> : null}
+              <CardImage src={card.images[0]} />
+              {card.stockImage && card.images[0] ? <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[9px] font-semibold text-slate-100">Stock image</span> : null}
             </div>
             <p className="mt-2 truncate text-sm font-semibold text-white">{card.analysis?.identification.playerOrPokemon || card.previewName}</p>
             <p className="text-xs text-slate-400">
