@@ -31,6 +31,8 @@ head_sampling_rate = 0.05
 #   npx wrangler secret put EBAY_CLIENT_ID
 #   npx wrangler secret put EBAY_CLIENT_SECRET
 #   npx wrangler secret put EBAY_RU_NAME
+#   npx wrangler secret put PSA_API_TOKEN
+# PSA_API_TOKEN is optional. Without it, PSA certs use the public cert page, then xAI search.
 # Free plan: do not set [limits] cpu_ms.
 # Price refresh is manual only. Do not add cron triggers.
 

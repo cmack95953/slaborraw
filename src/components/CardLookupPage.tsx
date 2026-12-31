@@ -27,6 +27,9 @@ export function CardLookupPage({
   const gradeValue = identification.slabbed
     ? identification.grade === '10' ? comps?.psa10.average : identification.grade === '9' ? comps?.psa9.average : comps?.raw.average
     : comps?.raw.average
+  const soldQuery = identification.slabbed && identification.grader && identification.grade
+    ? `${links.query} ${identification.grader} ${identification.grade}`
+    : links.query
   return (
     <div className="px-4 pb-28 pt-4 safe-top">
       <button type="button" onClick={onBack} className="text-sm text-slate-300">Back</button>
@@ -63,11 +66,11 @@ export function CardLookupPage({
       </div>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <LinkChip href={links.ebayRaw} label="eBay sold" />
-        <LinkChip href={links.cardLadder} label="Card Ladder" />
-        <LinkChip href={links.point130} label="130point" />
-        <LinkChip href={links.priceCharting} label="PriceCharting" />
-        <LinkChip href={links.alt} label="Alt" />
+        <LinkChip href={identification.slabbed ? `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(soldQuery)}&LH_Sold=1&LH_Complete=1&_sop=13` : links.ebayRaw} label="eBay sold" />
+        <LinkChip href={identification.slabbed ? `https://app.cardladder.com/search?query=${encodeURIComponent(soldQuery)}` : links.cardLadder} label="Card Ladder" />
+        <LinkChip href={identification.slabbed ? `https://130point.com/sales/?q=${encodeURIComponent(soldQuery)}` : links.point130} label="130point" />
+        <LinkChip href={identification.slabbed ? `https://www.pricecharting.com/search-products?q=${encodeURIComponent(soldQuery)}&type=prices` : links.priceCharting} label="PriceCharting" />
+        <LinkChip href={identification.slabbed ? `https://alt.xyz/browse?q=${encodeURIComponent(soldQuery)}` : links.alt} label="Alt" />
       </div>
 
       <button type="button" onClick={onAdd} className="mt-5 h-12 w-full rounded-2xl bg-teal-300 text-sm font-semibold text-slate-950">

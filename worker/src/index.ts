@@ -4,7 +4,7 @@ import { runPipeline, fetchVariantComps, NeedsBackSignal, NeedsPickSignal, type 
 import { cardQuery } from './prompt'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
-import { rankSets, type SetSuggestion } from './setCatalog'
+import { rankSets, sportsNamedInQuery, type SetSuggestion } from './setCatalog'
 import { lookupCardImage } from './cardImage'
 import { recentSales, searchCards } from './cardSearch'
 import { lookupCert } from './certLookup'
@@ -177,10 +177,13 @@ export default {
         const parsed = JSON.parse(cached) as SetSuggestion[]
         if (parsed.length) return json({ suggestions: parsed }, 200, cors)
       }
-      let suggestions = rankSets(q, { sport, year, player })
+      const typedSport = sportsNamedInQuery(q)[0] || ''
+      const sportHint = typedSport || sport
+      let suggestions = rankSets(q, { sport: sportHint, year, player })
       if (suggestions.length < 3 && env.XAI_API_KEY) {
-        suggestions = await fallbackSets(env, q, sport, year, suggestions)
+        suggestions = await fallbackSets(env, q, sportHint, year, suggestions)
       }
+      if (typedSport) suggestions = suggestions.filter((item) => item.sport.toLowerCase() === typedSport.toLowerCase())
       if (env.SLABORRAW_KV && suggestions.length) {
         await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(suggestions), { expirationTtl: 60 * 60 * 24 })
       }
@@ -219,6 +222,7 @@ export default {
         player: (url.searchParams.get('player') || '').trim().slice(0, 60),
         number: (url.searchParams.get('number') || '').trim().slice(0, 24),
         variant: (url.searchParams.get('variant') || '').trim().slice(0, 40),
+        grade: (url.searchParams.get('grade') || '').trim().slice(0, 24),
       }, env)
       return json({ sales }, 200, cors)
     }

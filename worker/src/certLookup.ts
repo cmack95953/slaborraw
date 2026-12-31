@@ -24,6 +24,8 @@ export function detectGrader(cert: string): CertGrader | null {
   if (value.startsWith('BGS') || value.startsWith('BVG') || value.startsWith('BECKETT')) return 'BGS'
   if (value.startsWith('SGC')) return 'SGC'
   if (value.startsWith('TAG')) return 'TAG'
+  if (/^\d{7}-\d{3}$/.test(cert.trim())) return 'SGC'
+  if (/^[A-Z]\d{7}$/.test(value)) return 'TAG'
   if (/^\d{8,9}$/.test(value)) return 'PSA'
   if (/^\d{10}$/.test(value)) return 'BGS'
   if (/^\d{6,7}$/.test(value)) return 'SGC'
@@ -32,7 +34,7 @@ export function detectGrader(cert: string): CertGrader | null {
 }
 
 export function normalizeCert(cert: string): string {
-  return cert.trim().toUpperCase().replace(/^(PSA|CGC|BGS|BVG|SGC|TAG)/, '').replace(/[\s-]/g, '')
+  return cert.trim().toUpperCase().replace(/^(PSA|CGC|BGS|BVG|SGC|TAG)[\s-]*/, '').replace(/\s+/g, '')
 }
 
 function gradeNumber(raw: string | null | undefined): string | null {
@@ -86,28 +88,37 @@ export function parseCertPage(html: string, grader: CertGrader, cert: string): C
   }
 }
 
+export function mapPsaCert(cert: string, certData: Record<string, string | number | null | undefined>): CertResult | null {
+  const player = String(certData.Subject || '').trim()
+  const grade = gradeNumber(String(certData.CardGrade || certData.GradeDescription || ''))
+  if (!player && !grade) return null
+  const year = String(certData.YearIssued || certData.Year || '').match(/\d{4}/)?.[0] || String(certData.YearIssued || certData.Year || '')
+  const brand = String(certData.Brand || '').trim()
+  const variety = String(certData.Variety || '').trim()
+  return {
+    found: true,
+    grader: 'PSA',
+    certNumber: cert,
+    grade,
+    year,
+    setName: [brand, variety].filter(Boolean).join(' ') || brand,
+    player,
+    cardNumber: String(certData.CardNumber || '').replace(/^#/, ''),
+    variety: variety || null,
+    imageUrl: String(certData.ImageURL || certData.ImageUrl || '') || null,
+    source: 'psa-api',
+  }
+}
+
 async function psaApi(cert: string, token: string): Promise<CertResult | null> {
   const response = await fetch(`https://api.psacard.com/publicapi/cert/GetByCertNumber/${encodeURIComponent(cert)}`, {
     headers: { Authorization: `bearer ${token}` },
   })
   if (response.status === 404) return null
   if (!response.ok) return null
-  const data = (await response.json()) as { PSACert?: Record<string, string | null> }
-  const certData = data.PSACert
-  if (!certData) return null
-  return {
-    found: true,
-    grader: 'PSA',
-    certNumber: cert,
-    grade: gradeNumber(certData.CardGrade || certData.GradeDescription),
-    year: certData.Year || '',
-    setName: certData.Brand || '',
-    player: certData.Subject || '',
-    cardNumber: certData.CardNumber || '',
-    variety: certData.Variety || null,
-    imageUrl: null,
-    source: 'psa-api',
-  }
+  const data = (await response.json()) as { PSACert?: Record<string, string | number | null>; IsValidRequest?: boolean }
+  if (!data.PSACert) return null
+  return mapPsaCert(cert, data.PSACert)
 }
 
 async function fetchPage(grader: CertGrader, cert: string): Promise<CertResult | null> {
