@@ -87,6 +87,9 @@ export interface PipelineInput {
   searchBudget?: { left: number }
   ebay?: EbaySoldEnv
   lockedSet?: import('./setChecklist').LockedSet
+  sessionSets?: import('./setShortlist').SessionSet[]
+  cueMappings?: import('./setShortlist').CueMapping[]
+  backScan?: boolean
 }
 
 export interface PipelineEvent {
@@ -360,6 +363,71 @@ async function identifyCard(input: PipelineInput, hint: string) {
 
   const manualSet = Boolean(input.textOverride?.trim() || input.textOnly?.trim())
   const knownSet = Boolean(evidence.visibleSetText.trim()) || manualSet
+  if (!input.lockedSet) {
+    const { buildShortlist, matchShortlist, candidateFromMatch, exactBackMatch } = await import('./setShortlist')
+    const { loadSetChecklist } = await import('./setChecklist')
+    const shortlist = buildShortlist(evidence, input.sessionSets, input.cueMappings)
+    if (input.backScan && evidence.cardNumber) {
+      for (const set of shortlist) {
+        const checklist = await loadSetChecklist(set, { SLABORRAW_KV: input.kv, XAI_API_KEY: input.apiKey, RESEARCH_MODEL: input.researchModel })
+        const exact = exactBackMatch(checklist, evidence.cardNumber, evidence.playerOrPokemon)
+        if (!exact) continue
+        return {
+          card: {
+            ...identificationFromEvidence(evidence, hint),
+            year: set.year,
+            manufacturer: set.manufacturer,
+            setName: set.setName,
+            sportOrCategory: (set.sport as CardAnalysis['identification']['sportOrCategory']) || evidence.sportOrCategory,
+            cardNumber: exact.cardNumber,
+            playerOrPokemon: exact.playerOrPokemon,
+            setConfidence: 'high',
+            confidence: 'high',
+            verificationSources: ['checklist'],
+            candidateSets: [],
+            needsBack: false,
+          } as CardAnalysis['identification'],
+          ms: Date.now() - started,
+        }
+      }
+    }
+    const matches = await matchShortlist(evidence, shortlist, { SLABORRAW_KV: input.kv, XAI_API_KEY: input.apiKey, RESEARCH_MODEL: input.researchModel })
+    if (matches.length === 1) {
+      const match = matches[0]!
+      return {
+        card: {
+          ...identificationFromEvidence(evidence, hint),
+          year: match.set.year,
+          manufacturer: match.set.manufacturer,
+          setName: match.set.setName,
+          sportOrCategory: (match.set.sport as CardAnalysis['identification']['sportOrCategory']) || evidence.sportOrCategory,
+          cardNumber: match.card.cardNumber,
+          playerOrPokemon: match.card.playerOrPokemon,
+          setConfidence: 'high',
+          confidence: 'high',
+          verificationSources: ['checklist'],
+          candidateSets: [],
+          needsBack: false,
+        } as CardAnalysis['identification'],
+        ms: Date.now() - started,
+      }
+    }
+    if (matches.length > 1) {
+      const candidates = matches.slice(0, 3).map(candidateFromMatch)
+      return {
+        card: {
+          ...identificationFromEvidence(evidence, hint),
+          setConfidence: 'low',
+          confidence: 'low',
+          candidateSets: candidates,
+          needsBack: false,
+          backReason: null,
+        } as CardAnalysis['identification'],
+        ms: Date.now() - started,
+      }
+    }
+  }
+
   const skipSearch = evidence.confidence === 'high' && knownSet && Boolean(evidence.yearText.trim()) && Boolean(evidence.cardNumber.trim())
   const cachedVerify = !skipSearch && input.kv && evidence.cardNumber
     ? await input.kv.get(`verify:${evidence.visibleSetText}|${evidence.cardNumber}|${evidence.playerOrPokemon}`.toLowerCase())

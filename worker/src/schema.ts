@@ -100,6 +100,23 @@ export const analyzeRequestSchema = z.object({
     sport: z.string().max(24),
     label: z.string().max(80),
   }).optional(),
+  sessionSets: z.array(z.object({
+    year: z.string().max(8),
+    manufacturer: z.string().max(40),
+    setName: z.string().max(80),
+    sport: z.string().max(24),
+    label: z.string().max(80),
+    count: z.number().int().nonnegative(),
+  })).max(12).optional(),
+  cueMappings: z.array(z.object({
+    cues: z.string().max(160),
+    year: z.string().max(8),
+    manufacturer: z.string().max(40),
+    setName: z.string().max(80),
+    sport: z.string().max(24),
+    label: z.string().max(80),
+  })).max(20).optional(),
+  backScan: z.boolean().optional(),
 })
 
 const PRICE_COMP_JSON_SCHEMA = {

@@ -195,4 +195,7 @@ export interface AnalyzeRequest {
   textOverride?: string
   textOnly?: string
   lockedSet?: { year: string; manufacturer: string; setName: string; sport: string; label: string }
+  sessionSets?: Array<{ year: string; manufacturer: string; setName: string; sport: string; label: string; count: number }>
+  cueMappings?: Array<{ cues: string; year: string; manufacturer: string; setName: string; sport: string; label: string }>
+  backScan?: boolean
 }

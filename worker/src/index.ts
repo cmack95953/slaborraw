@@ -312,9 +312,9 @@ export default {
         return json({ error: 'Invalid analyze payload' }, 400, cors)
       }
 
-      const { images, textOverride, textOnly, lockedSet } = parsed.data
+      const { images, textOverride, textOnly, lockedSet, sessionSets, cueMappings, backScan } = parsed.data
       const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? `v9:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
+        ? `v10:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
         : ''
 
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {
@@ -351,6 +351,9 @@ export default {
         searchBudget: { left: 3 },
         ebay: env,
         lockedSet,
+        sessionSets,
+        cueMappings,
+        backScan,
       }
 
       if (!wantsStream) {

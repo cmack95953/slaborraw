@@ -24,8 +24,10 @@ export function ScanScreen({
   cards,
   slabMode,
   fastMode,
+  backScanMode,
   onSlabMode,
   onFastMode,
+  onBackScanMode,
   onCapture,
   onFallback,
   onClose,
@@ -52,8 +54,10 @@ export function ScanScreen({
   cards: QueueCard[]
   slabMode: boolean
   fastMode: boolean
+  backScanMode?: boolean
   onSlabMode: (value: boolean) => void
   onFastMode: (value: boolean) => void
+  onBackScanMode?: (value: boolean) => void
   onCapture: (frame: Blob) => void
   onFallback: () => void
   onClose: () => void
@@ -198,6 +202,7 @@ export function ScanScreen({
           <Pill active={slabMode} label="Slab" onClick={() => onSlabMode(!slabMode)} />
           <Pill active={fastMode} label="Fast" icon={<Zap size={12} />} onClick={() => onFastMode(!fastMode)} />
           <Pill active={Boolean(lockedSetLabel)} label="Set" onClick={() => onSetLock?.()} />
+          <Pill active={Boolean(backScanMode)} label="Back" onClick={() => onBackScanMode?.(!backScanMode)} />
           <Pill
             active={torch}
             label=""
