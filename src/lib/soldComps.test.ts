@@ -106,7 +106,38 @@ describe('sold comps', () => {
       officialParallel: 'Blue Refractor',
       printRun: '/150',
     }
-    expect(saleMatchesCard('2026 Topps Chrome Amon-Ra St. Brown Blue Ref #100', blue)).toBe(true)
+    expect(saleMatchesCard('2026 Topps Chrome Amon-Ra St. Brown Blue Ref /150 #100', blue)).toBe(true)
+    expect(saleMatchesCard('2026 Topps Chrome Amon-Ra St. Brown Blue Ref #100', blue)).toBe(false)
     expect(saleMatchesCard('2026 Topps Chrome Amon-Ra St. Brown #100', blue)).toBe(false)
+  })
+
+  it('keeps the two real Mason Graham RayWave sales and averages $1.27', () => {
+    const raywave = {
+      year: '2026',
+      manufacturer: 'Topps',
+      setName: 'Chrome',
+      playerOrPokemon: 'Mason Graham',
+      cardNumber: '70',
+      officialParallel: 'Blue Wave Refractor',
+      printRun: '150',
+    }
+    const titles = [
+      { title: '2026 Topps Chrome Mason Graham Blue RayWave Refractor /150 Cleveland Browns #70', price: 1.04 },
+      { title: '2026 Topps Chrome Football #70 Mason Graham Blue RayWave /150', price: 1.5 },
+    ]
+    expect(titles.every((sale) => saleMatchesCard(sale.title, raywave))).toBe(true)
+    expect(saleMatchesCard('2026 Topps Chrome Mason Graham Blue RayWave Refractor /150 Cleveland Browns #70', { ...raywave, cardNumber: '135' })).toBe(false)
+    expect(saleMatchesCard('2025 Topps Chrome Mason Graham Blue RayWave /150', raywave)).toBe(false)
+    expect(soldQuery(raywave)).toContain('Blue RayWave')
+    expect(soldQuery(raywave)).toContain('/150')
+    const comp = compFromSales(titles.map((sale, index) => ({
+      title: sale.title,
+      price: sale.price,
+      soldAt: null,
+      url: `https://www.ebay.com/itm/${index + 1}`,
+      platform: 'eBay',
+    })))
+    expect(comp.saleCount).toBe(2)
+    expect(comp.average).toBe(1.27)
   })
 })

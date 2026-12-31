@@ -278,8 +278,7 @@ export function ScanScreen({
               touchX.current = null
               if (start == null || end == null) return
               if (end - start > 40) setIndex((value) => Math.max(0, value - 1))
-              if (start - end > 72) onRemove(current.id)
-              else if (start - end > 40) setIndex((value) => Math.min(cards.length - 1, value + 1))
+              if (start - end > 40) setIndex((value) => Math.min(cards.length - 1, value + 1))
             }}
           >
             <ScanResult
@@ -349,6 +348,33 @@ function ScanResult({
 }) {
   const id = card.analysis?.identification ?? card.previewIdentification
   const pending = !id && (card.status === 'queued' || card.status === 'analyzing')
+  const [timedOut, setTimedOut] = useState(false)
+  useEffect(() => {
+    if (!pending) {
+      setTimedOut(false)
+      return
+    }
+    const wait = Math.max(0, 25_000 - (Date.now() - card.createdAt))
+    const timer = window.setTimeout(() => setTimedOut(true), wait)
+    return () => window.clearTimeout(timer)
+  }, [pending, card.createdAt, card.id])
+  if (pending && timedOut) {
+    return (
+      <div className="flex gap-3">
+        <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
+          {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-rose-200">Scan timed out</p>
+          <p className="mt-1 text-xs leading-4 text-slate-300">This card did not finish identifying. Retry or remove it.</p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={onRetry} className="h-9 rounded-full bg-white px-3 text-xs font-semibold text-slate-950">Retry</button>
+            <button type="button" onClick={onRemove} className="h-9 rounded-full bg-rose-500/20 px-3 text-xs font-semibold text-rose-100">Remove</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
   if (pending) {
     return (
       <div className="flex gap-3">

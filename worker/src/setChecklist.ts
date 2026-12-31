@@ -72,16 +72,37 @@ export async function loadSetChecklist(
   }
 }
 
-export function snapChecklistCard(checklist: ChecklistCard[], player: string, cardNumber: string): ChecklistCard | null {
+function playerMatches(card: ChecklistCard, name: string): boolean {
+  const cardName = normalize(card.playerOrPokemon)
+  return Boolean(name) && (cardName === name || cardName.includes(name) || name.includes(cardName))
+}
+
+function isBaseNumber(cardNumber: string): boolean {
+  return /^\d+$/.test(cardNumber.replace(/^#/, '').trim())
+}
+
+export function snapChecklistCard(
+  checklist: ChecklistCard[],
+  player: string,
+  cardNumber: string,
+  subsetInsert?: string | null,
+): ChecklistCard | null {
   const name = normalize(player)
   const number = cardNumber.replace(/^#/, '').trim()
+  const wantsInsert = Boolean(subsetInsert && !/^base$/i.test(subsetInsert))
   if (number) {
     const byNumber = checklist.find((card) => card.cardNumber.replace(/^#/, '') === number)
-    if (byNumber && (!name || normalize(byNumber.playerOrPokemon) === name || normalize(byNumber.playerOrPokemon).includes(name) || name.includes(normalize(byNumber.playerOrPokemon)))) {
-      return byNumber
-    }
+    if (byNumber && (!name || playerMatches(byNumber, name))) return byNumber
   }
   if (!name) return null
-  const matches = checklist.filter((card) => normalize(card.playerOrPokemon) === name)
-  return matches.length === 1 ? matches[0] : null
+  const matches = checklist.filter((card) => playerMatches(card, name))
+  if (!matches.length) return null
+  const base = matches.filter((card) => isBaseNumber(card.cardNumber))
+  if (!wantsInsert && base.length === 1) return base[0]!
+  if (!wantsInsert && base.length > 1 && number) {
+    const numbered = base.find((card) => card.cardNumber.replace(/^#/, '') === number)
+    if (numbered) return numbered
+  }
+  if (matches.length === 1) return matches[0]!
+  return null
 }

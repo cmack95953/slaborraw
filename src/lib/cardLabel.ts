@@ -30,7 +30,8 @@ export function fullSetName(card: {
   const manufacturer = cleanCardField(card.manufacturer)
   const setName = cleanCardField(card.setName)
   const sport = cleanCardField(card.sportOrCategory)
-  const set = [manufacturer, setName].filter(Boolean).join(' ')
+  const setAlreadyNamed = manufacturer && setName.toLowerCase().startsWith(manufacturer.toLowerCase())
+  const set = [setAlreadyNamed ? '' : manufacturer, setName].filter(Boolean).join(' ')
   const withSport = sport && sport !== 'Other' && !set.toLowerCase().includes(sport.toLowerCase()) ? `${set} ${sport}` : set
   return [year, withSport].filter(Boolean).join(' ')
 }

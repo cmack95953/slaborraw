@@ -11,4 +11,13 @@ describe('locked set checklist', () => {
     expect(snapChecklistCard(checklist, 'Amon-Ra St. Brown', '100')?.cardNumber).toBe('100')
     expect(snapChecklistCard(checklist, 'Unknown Player', '')).toBeNull()
   })
+
+  it('does not keep a wrong checklist number when the player belongs to another base card', () => {
+    expect(snapChecklistCard(checklist, 'Mason Graham', '135')?.cardNumber).toBe('70')
+    expect(snapChecklistCard(checklist, 'Mason Graham', '70')?.cardNumber).toBe('70')
+    expect(snapChecklistCard([
+      { cardNumber: '70', playerOrPokemon: 'Mason Graham' },
+      { cardNumber: 'RV-MG', playerOrPokemon: 'Mason Graham' },
+    ], 'Mason Graham', '')?.cardNumber).toBe('70')
+  })
 })

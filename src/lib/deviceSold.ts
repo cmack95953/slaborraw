@@ -39,7 +39,7 @@ export function readPricingDebug(): PricingDebug | null {
 }
 
 function cacheKey(card: CardIdentification, grade: Grade): string {
-  return `sold:device:v2:${grade}:${soldQuery(card, grade)}`.toLowerCase()
+  return `sold:device:v3:${grade}:${soldQuery(card, grade)}`.toLowerCase()
 }
 
 function readCache(key: string): SoldSale[] | null {
