@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Flashlight, HelpCircle, Pencil, Search, X, Zap } from 'lucide-react'
 import { marketPrice } from '../lib/collection'
 import { coverCrop, fitGuide } from '../lib/cardFrame'
-import { cleanCardField, scanHeader } from '../lib/cardLabel'
+import { cleanCardField, needsSetCheck, scanHeader } from '../lib/cardLabel'
 import { captureVideoFrame, languageBadge, openRearCamera, setTorch, setZoom, shutterFeedback, stopCamera } from '../lib/liveCamera'
 import { ensureCameraPermission } from '../lib/native'
 import { formatMoney } from '../lib/roi'
@@ -158,6 +158,7 @@ export function ScanScreen({
   }
 
   const total = cards.reduce((sum, card) => sum + (marketPrice(card) ?? 0) * card.quantity, 0)
+  const toCheck = cards.filter((card) => needsSetCheck(card)).length
   const current = cards[index] ?? null
 
   return (
@@ -221,7 +222,16 @@ export function ScanScreen({
           </div>
         ) : null}
         <div className="flex items-center justify-between">
-          <p className="text-lg font-semibold">Total {formatMoney(total, 2)}</p>
+          <button
+            type="button"
+            onClick={() => {
+              const next = cards.findIndex((card) => needsSetCheck(card))
+              if (next >= 0) setIndex(next)
+            }}
+            className="text-left text-lg font-semibold"
+          >
+            Total {formatMoney(total, 2)}{toCheck ? ` · ${toCheck} to check` : ''}
+          </button>
           <button
             type="button"
             disabled={!cards.length}
@@ -410,9 +420,9 @@ function ScanResult({
             <button type="button" onClick={onEditSet} className="mt-0.5 block max-w-full text-left text-xs leading-4 text-teal-200">{header}</button>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${id?.setConfidence === 'high' ? 'bg-emerald-400/15 text-emerald-200' : 'bg-amber-400/15 text-amber-100'}`}>
-              {id?.manualVerified ? 'Verified (manual)' : id?.setConfidence === 'high' ? 'Verified' : 'Unconfirmed'}
-            </span>
+            {needsSetCheck(card) ? (
+              <span className="rounded-full bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Check set</span>
+            ) : null}
             <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
             <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>
           </div>
@@ -443,7 +453,7 @@ function ScanResult({
             Recent Solds
           </button>
         </div>
-        {id?.candidateSets?.length && id.setConfidence !== 'high' ? (
+        {needsSetCheck(card) && id?.candidateSets?.length ? (
           <div className="mt-2 flex flex-wrap gap-1">
             {id.candidateSets.slice(0, 3).map((candidate) => (
               <button key={candidate.label} type="button" onClick={() => onPickSet(candidate)} className="rounded-full bg-white/10 px-2 py-1 text-[11px] text-white">
@@ -452,7 +462,7 @@ function ScanResult({
             ))}
           </div>
         ) : null}
-        {id?.needsBack && card.images.length < 2 ? (
+        {needsSetCheck(card) && card.images.length < 2 ? (
           <button type="button" onClick={onConfirmBack} className="mt-2 h-8 rounded-full border border-white/15 px-3 text-[11px] font-semibold text-slate-200">
             Scan back to confirm
           </button>

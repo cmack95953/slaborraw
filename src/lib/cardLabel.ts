@@ -20,6 +20,15 @@ export function scanHeader(card: {
   return `${left || 'Card details pending'} · ${parallel}${card.isAuto ? ' Auto' : ''}`
 }
 
+export function needsSetCheck(card: {
+  analysis?: { identification?: { confidence?: string | null; setConfidence?: string | null; manualVerified?: boolean } | null } | null
+  previewIdentification?: { confidence?: string | null; setConfidence?: string | null; manualVerified?: boolean } | null
+} | null): boolean {
+  const id = card?.analysis?.identification ?? card?.previewIdentification
+  if (!id || id.manualVerified) return false
+  return id.confidence === 'medium' || id.confidence === 'low'
+}
+
 export function identifyNeedsBack(card: {
   playerOrPokemon?: string | null
   confidence?: string | null

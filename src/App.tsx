@@ -202,7 +202,19 @@ export default function App() {
             ),
         },
       )
-      const finished = { ...card, status: 'done' as const, analysis, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: analysis.identification.playerOrPokemon }
+      const confirmed = images.length >= 2
+        ? {
+            ...analysis,
+            identification: {
+              ...analysis.identification,
+              confidence: 'high' as const,
+              setConfidence: 'high' as const,
+              needsBack: false,
+              manualVerified: analysis.identification.manualVerified || images.length >= 2,
+            },
+          }
+        : analysis
+      const finished = { ...card, status: 'done' as const, analysis: confirmed, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: confirmed.identification.playerOrPokemon, previewIdentification: confirmed.identification }
       patch(card.id, finished)
       if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
     } catch (error) {
@@ -497,17 +509,34 @@ export default function App() {
   }
 
   function pickCandidate(id: string, candidate: SetCandidate) {
-    const label = [candidate.year, candidate.manufacturer, candidate.setName, candidate.subsetInsert, candidate.officialParallel, candidate.cardNumber ? `#${candidate.cardNumber}` : '', candidate.printRun].filter(Boolean).join(' ')
+    const current = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
+    const identification = current?.analysis?.identification ?? current?.previewIdentification
+    if (!current || !identification) return
+    const nextId = {
+      ...identification,
+      year: candidate.year || identification.year,
+      manufacturer: candidate.manufacturer || identification.manufacturer,
+      setName: candidate.setName || identification.setName,
+      subsetInsert: candidate.subsetInsert ?? identification.subsetInsert,
+      cardNumber: candidate.cardNumber || identification.cardNumber,
+      officialParallel: candidate.officialParallel ?? identification.officialParallel,
+      printRun: candidate.printRun ?? identification.printRun,
+      setConfidence: 'high' as const,
+      confidence: 'high' as const,
+      manualVerified: true,
+      needsBack: false,
+      verificationSources: ['manual'],
+    }
     patch(id, {
-      textOnly: label,
-      textOverride: label,
+      previewIdentification: nextId,
+      previewName: nextId.playerOrPokemon,
+      analysis: current.analysis ? { ...current.analysis, identification: nextId } : current.analysis,
       awaitingBack: false,
-      status: 'queued',
-      analysis: null,
+      status: 'analyzing',
+      stageLabel: 'Repricing',
       error: null,
-      stageLabel: 'Verifying set',
-      previewIdentification: null,
     })
+    void priceManualCard(id, nextId)
   }
 
   function retryCard(id: string) {
@@ -624,6 +653,7 @@ export default function App() {
       subsetInsert: next.checklist?.subsetInsert ?? identification.subsetInsert,
       variants: next.checklist?.parallels?.length ? next.checklist.parallels : identification.variants,
       setConfidence: 'high' as const,
+      confidence: 'high' as const,
       manualVerified: true,
       needsBack: false,
       verificationSources: ['manual'],
@@ -986,6 +1016,13 @@ export default function App() {
           onAddToCollection={() => void commitScans(null)}
           onVariant={setVariantId}
           onEditSet={setSetEditId}
+          onPickSet={(id, candidate) => void pickCandidate(id, candidate)}
+          onConfirmBack={(id) => {
+            setReviewOpen(false)
+            patch(id, { awaitingBack: true, error: 'Scan the back to confirm this match.', stageLabel: 'Scan back to confirm' })
+            setScanHint('Scan the back to confirm')
+            setTab('snap')
+          }}
         />
       ) : null}
       <ManualSearch

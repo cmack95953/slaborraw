@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { identifyNeedsBack, scanHeader } from './cardLabel'
+import { identifyNeedsBack, needsSetCheck, scanHeader } from './cardLabel'
 
 describe('card labels', () => {
   it('never renders null or error as a set name', () => {
@@ -13,5 +13,12 @@ describe('card labels', () => {
     expect(identifyNeedsBack({ playerOrPokemon: '', confidence: 'low', candidateSets: [] }, 1)).toBe(true)
     expect(identifyNeedsBack({ playerOrPokemon: 'Mason Graham', confidence: 'low', candidateSets: [{}, {}] }, 1)).toBe(true)
     expect(identifyNeedsBack({ playerOrPokemon: '', confidence: 'low' }, 2)).toBe(false)
+  })
+
+  it('marks medium or low confidence cards for a set check', () => {
+    expect(needsSetCheck({ analysis: { identification: { confidence: 'high', setConfidence: 'high' } } })).toBe(false)
+    expect(needsSetCheck({ analysis: { identification: { confidence: 'medium', setConfidence: 'medium' } } })).toBe(true)
+    expect(needsSetCheck({ analysis: { identification: { confidence: 'low', setConfidence: 'low' } } })).toBe(true)
+    expect(needsSetCheck({ analysis: { identification: { confidence: 'medium', manualVerified: true } } })).toBe(false)
   })
 })
