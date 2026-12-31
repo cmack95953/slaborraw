@@ -17,7 +17,7 @@ const SHORT_CONDITIONS: Array<{ value: RawCondition | 'graded'; label: string }>
   { value: 'mp', label: 'MP' },
   { value: 'hp', label: 'HP' },
   { value: 'dmg', label: 'DMG' },
-  { value: 'graded', label: 'Switch to Graded' },
+  { value: 'graded', label: 'PSA' },
 ]
 
 export function ScanScreen({
@@ -215,7 +215,7 @@ export function ScanScreen({
         ) : null}
       </div>
 
-      <section className="flex max-h-[42dvh] shrink-0 flex-col overflow-hidden rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
+      <section className="flex max-h-[58dvh] shrink-0 flex-col overflow-hidden rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
         {error ? (
           <div className="mb-2 rounded-2xl bg-black/40 p-3 text-center text-sm">
             <p>{error}</p>
@@ -407,79 +407,78 @@ function ScanResult({
   const header = id ? scanHeader(id) : card.stageLabel || 'Looking up card'
   const name = cleanCardField(id?.playerOrPokemon) || cleanCardField(card.previewName) || (fastMode ? 'Identified' : 'Pricing')
   return (
-    <div className="flex gap-3">
-      <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
-        <CardPhoto src={card.images[0]} />
-        {card.stockImage && card.images[0] && !card.images[0].startsWith('blob:') && !card.images[0].startsWith('data:') ? <span className="absolute inset-x-0 top-0 bg-black/70 px-0.5 text-center text-[8px] font-semibold leading-3 text-slate-100">Stock image</span> : null}
-        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{languageBadge(id?.language)}</span>
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="truncate text-sm font-semibold">{name}</p>
-              <TraitBadges card={id} />
-            </div>
-            <button type="button" onClick={onEditSet} className="mt-0.5 block max-w-full text-left text-xs leading-4 text-teal-200">{header}</button>
+    <div>
+      <div className="flex gap-3">
+        <div className="w-[62px] shrink-0">
+          <div className="relative h-[88px] w-[62px] overflow-hidden rounded-xl bg-[#1e293b]">
+            <CardPhoto src={card.images[0]} />
+            {card.stockImage && card.images[0] && !card.images[0].startsWith('blob:') && !card.images[0].startsWith('data:') ? <span className="absolute inset-x-0 top-0 bg-black/70 px-0.5 text-center text-[8px] font-semibold leading-3 text-slate-100">Stock image</span> : null}
+            <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-semibold">{languageBadge(id?.language)}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {needsSetCheck(card) ? (
-              <span className="rounded-full bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Check set</span>
-            ) : null}
-            <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
-            <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>
-          </div>
-        </div>
-        <div className="mt-0.5 flex items-end gap-1">
-          <div className="grid min-w-0 flex-1 grid-cols-3 gap-1">
-            {([
-              ['raw', 'Raw'],
-              ['psa9', 'PSA 9'],
-              ['psa10', 'PSA 10'],
-            ] as const).map(([grade, label]) => {
-              const loading = gradePriceLoading(card, grade)
-              const value = gradeSalePrice(card, grade)
-              return (
-                <button key={grade} type="button" onClick={onSolds} className="min-w-0 rounded-md bg-white/5 px-0.5 py-0 text-center">
-                  <span className="block text-[9px] leading-3 text-slate-400">{label}</span>
-                  {loading ? (
-                    <span className="mx-auto block h-3 w-3 animate-spin rounded-full border-2 border-teal-200 border-t-transparent" />
-                  ) : (
-                    <span className="block whitespace-nowrap text-[11px] font-semibold leading-3 text-teal-200">{value == null ? '—' : formatMoney(value, 2)}</span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-          <button type="button" onClick={onVariant} className="shrink-0 pb-1 text-[10px] font-semibold text-slate-300">Variant</button>
-        </div>
-        {!card.pricePending && marketPrice(card) == null && !gradePriceLoading(card, 'raw') ? (
-          <a href={id ? ebaySoldUrl(tightCardQuery(id)) : 'https://www.ebay.com/sch/i.html?LH_Sold=1'} target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-[11px] text-teal-200">No sales found</a>
-        ) : !card.pricePending ? (
-          <button type="button" onClick={onSolds} className="mt-0.5 block whitespace-nowrap text-left text-[10px] leading-3 text-slate-400">{priceSourceLabel(card)}</button>
-        ) : null}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
           <select
+            aria-label="Condition"
             value={card.holdingKind === 'raw' ? card.condition : 'graded'}
             onChange={(event) => {
               if (event.target.value === 'graded') onGraded()
               else onCondition(event.target.value as RawCondition)
             }}
-            className="h-8 rounded-full border border-white/10 bg-[#1e293b] px-2 text-xs"
+            className="mt-1 h-6 w-[62px] rounded-md border border-white/10 bg-[#1e293b] px-0.5 text-[10px]"
           >
             {SHORT_CONDITIONS.map((item) => (
               <option key={item.value} value={item.value}>{item.label}</option>
             ))}
           </select>
-          <div className="flex items-center gap-1">
-            <button type="button" onClick={() => onQuantity(Math.max(1, card.quantity - 1))} className="h-8 w-8 rounded-full bg-white/5">−</button>
-            <span className="w-4 text-center text-xs">{card.quantity}</span>
-            <button type="button" onClick={() => onQuantity(card.quantity + 1)} className="h-8 w-8 rounded-full bg-white/5">+</button>
+          <div className="mt-1 flex w-[62px] items-center justify-between">
+            <button type="button" aria-label="Decrease quantity" onClick={() => onQuantity(Math.max(1, card.quantity - 1))} className="h-6 w-5 rounded-md bg-white/5 text-xs">−</button>
+            <span className="text-[11px]">{card.quantity}</span>
+            <button type="button" aria-label="Increase quantity" onClick={() => onQuantity(card.quantity + 1)} className="h-6 w-5 rounded-md bg-white/5 text-xs">+</button>
           </div>
-          <button type="button" onClick={onSolds} className="h-8 shrink-0 whitespace-nowrap rounded-full border border-orange-400 px-2 text-xs font-semibold text-orange-300">
-            Recent Solds
-          </button>
         </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="truncate text-sm font-semibold">{name}</p>
+                <TraitBadges card={id} />
+              </div>
+              <button type="button" onClick={onEditSet} className="mt-0.5 block max-w-full text-left text-xs leading-4 text-teal-200">{header}</button>
+              <button type="button" onClick={onVariant} className="mt-0.5 text-[11px] font-semibold text-slate-300">Variant</button>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {needsSetCheck(card) ? (
+                <span className="rounded-full bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">Check set</span>
+              ) : null}
+              <button type="button" onClick={onEdit} aria-label="Correct match" className="text-slate-300"><Pencil size={14} /></button>
+              <button type="button" onClick={onRemove} aria-label="Delete scan" className="text-slate-300"><X size={16} /></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 grid grid-cols-3 gap-1.5">
+        {([
+          ['raw', 'Raw'],
+          ['psa9', 'PSA 9'],
+          ['psa10', 'PSA 10'],
+        ] as const).map(([grade, label]) => {
+          const loading = gradePriceLoading(card, grade)
+          const value = gradeSalePrice(card, grade)
+          return (
+            <button key={grade} type="button" onClick={onSolds} className="rounded-xl bg-white/5 px-2 py-1.5 text-center">
+              <span className="block text-[10px] leading-3 text-slate-400">{label}</span>
+              {loading ? (
+                <span className="mx-auto mt-1 block h-3.5 w-3.5 animate-spin rounded-full border-2 border-teal-200 border-t-transparent" />
+              ) : (
+                <span className="mt-0.5 block whitespace-nowrap text-sm font-semibold leading-4 text-teal-200">{value == null ? '—' : formatMoney(value, 2)}</span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {!card.pricePending && marketPrice(card) == null && !gradePriceLoading(card, 'raw') ? (
+        <a href={id ? ebaySoldUrl(tightCardQuery(id)) : 'https://www.ebay.com/sch/i.html?LH_Sold=1'} target="_blank" rel="noopener noreferrer" className="mt-1 block text-[11px] text-teal-200">No sales found</a>
+      ) : !card.pricePending ? (
+        <button type="button" onClick={onSolds} className="mt-1 block whitespace-nowrap text-left text-[11px] leading-4 text-slate-400">{priceSourceLabel(card)} · Recent Solds</button>
+      ) : null}
         {needsSetCheck(card) && id?.candidateSets?.length ? (
           <div className="mt-2 flex flex-wrap gap-1">
             {id.candidateSets.slice(0, 3).map((candidate) => (
@@ -494,7 +493,6 @@ function ScanResult({
             Scan back to confirm
           </button>
         ) : null}
-      </div>
     </div>
   )
 }
