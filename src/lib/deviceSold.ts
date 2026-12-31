@@ -9,6 +9,7 @@ import {
   parseEbaySoldHtml,
   saleRejectReason,
   soldQuery,
+  sortRecentSales,
   type SoldSale,
 } from '../../worker/src/soldComps'
 
@@ -38,8 +39,25 @@ export function readPricingDebug(): PricingDebug | null {
   return lastDebug
 }
 
+export function recordWorkerPricingDebug(card: CardIdentification, sales: SoldSale[], source: string) {
+  lastDebug = {
+    source: source || 'worker',
+    grades: [
+      {
+        grade: 'raw',
+        url: ebaySoldSearchUrl(soldQuery(card, 'raw')),
+        status: sales.length ? 200 : null,
+        parsed: sales.length,
+        kept: sales.map((sale) => ({ title: sale.title, price: sale.price })),
+        rejected: [],
+        error: sales.length ? undefined : 'No sales found from worker search',
+      },
+    ],
+  }
+}
+
 function cacheKey(card: CardIdentification, grade: Grade): string {
-  return `sold:device:v3:${grade}:${soldQuery(card, grade)}`.toLowerCase()
+  return `sold:device:v4:${grade}:${soldQuery(card, grade)}`.toLowerCase()
 }
 
 function readCache(key: string): SoldSale[] | null {
@@ -56,7 +74,15 @@ function readCache(key: string): SoldSale[] | null {
 
 function writeCache(key: string, sales: SoldSale[]) {
   if (!sales.length) return
-  localStorage.setItem(key, JSON.stringify({ at: Date.now(), sales }))
+  try {
+    localStorage.setItem(key, JSON.stringify({ at: Date.now(), sales }))
+  } catch {
+    // Ignore storage quota issues.
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 async function fetchGrade(card: CardIdentification, grade: Grade): Promise<{ sales: SoldSale[] | null; debug: PricingDebugGrade }> {
@@ -81,7 +107,7 @@ async function fetchGrade(card: CardIdentification, grade: Grade): Promise<{ sal
     debug.status = response.status
     const html = typeof response.data === 'string' ? response.data : JSON.stringify(response.data ?? '')
     if (ebayPageBlocked(response.status, html)) {
-      debug.error = 'blocked or challenged'
+      debug.error = `blocked or challenged (HTTP ${response.status})`
       return { sales: null, debug }
     }
     const parsed = parseEbaySoldHtml(html)
@@ -99,8 +125,9 @@ async function fetchGrade(card: CardIdentification, grade: Grade): Promise<{ sal
         debug.kept.push({ title: sale.title, price: sale.price })
       }
     }
-    writeCache(cacheKey(card, grade), kept)
-    return { sales: kept, debug }
+    const recent = sortRecentSales(kept).slice(0, 5)
+    writeCache(cacheKey(card, grade), recent)
+    return { sales: recent, debug }
   } catch (error) {
     debug.error = error instanceof Error ? error.message : 'fetch failed'
     return { sales: null, debug }
@@ -109,13 +136,21 @@ async function fetchGrade(card: CardIdentification, grade: Grade): Promise<{ sal
 
 export async function priceOnDevice(card: CardIdentification): Promise<(CardAnalysis['comps'] & { sales: SoldSale[]; source: string }) | null> {
   if (!isNativeApp()) return null
-  const grades = await Promise.all([fetchGrade(card, 'raw'), fetchGrade(card, 'psa9'), fetchGrade(card, 'psa10')])
+  // Fetch sequentially with a small pause so eBay doesn't rate-limit a 3-request burst from the phone.
+  const rawRes = await fetchGrade(card, 'raw')
+  await delay(150)
+  const psa9Res = await fetchGrade(card, 'psa9')
+  await delay(150)
+  const psa10Res = await fetchGrade(card, 'psa10')
+  const grades = [rawRes, psa9Res, psa10Res]
   lastDebug = { source: 'device', grades: grades.map((item) => item.debug) }
-  if (grades.some((item) => item.sales == null)) return null
-  const rawSales = grades[0].sales ?? []
-  const psa9Sales = grades[1].sales ?? []
-  const psa10Sales = grades[2].sales ?? []
+
+  // Keep any grade that succeeded; never discard valid raw sales because psa9/psa10 got challenged.
+  const rawSales = rawRes.sales ?? []
+  const psa9Sales = psa9Res.sales ?? []
+  const psa10Sales = psa10Res.sales ?? []
   if (!rawSales.length && !psa9Sales.length && !psa10Sales.length) return null
+
   const raw = compFromSales(rawSales)
   return {
     raw,

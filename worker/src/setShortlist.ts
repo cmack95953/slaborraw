@@ -116,7 +116,7 @@ export async function matchShortlist(
   const corrected: ShortlistMatch[] = []
   const number = (evidence.cardNumber ?? '').replace(/^#/, '').trim()
   for (const set of sets) {
-    const checklist = await loadSetChecklist(set, env)
+    const checklist = await loadSetChecklist(set, env, { cacheOnly: true })
     if (!checklist.length) continue
     const snapped = snapChecklistCard(checklist, evidence.playerOrPokemon, evidence.cardNumber ?? '')
     if (!snapped) continue

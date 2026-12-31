@@ -20,6 +20,7 @@ export interface SoldCard {
   officialParallel?: string | null
   cardNumber?: string
   printRun?: string | null
+  sportOrCategory?: string | null
   language?: string | null
   isAuto?: boolean
   isRelic?: boolean
@@ -48,6 +49,8 @@ export interface EbaySoldEnv {
 
 export type SoldSource = 'ebay-sold-page' | 'ebay-insights' | 'xai-listings' | 'none'
 
+const RECENCY_CAP = 5
+
 const NO_SALES: SoldComp = {
   average: null,
   saleCount: 0,
@@ -55,12 +58,64 @@ const NO_SALES: SoldComp = {
   estimationMethod: 'No sales found',
 }
 
+function isPokemonCard(card: SoldCard): boolean {
+  if ((card.sportOrCategory ?? '').toLowerCase() === 'pokemon') return true
+  const num = (card.cardNumber ?? '').trim()
+  if (/^\d+\/\d+$/.test(num)) return true
+  const hay = `${card.manufacturer ?? ''} ${card.setName ?? ''}`.toLowerCase()
+  return /\b(pokemon|pokémon|scarlet|violet|sword|shield|151|prismatic|surging sparks|evolving skies|crown zenith|paldea|obsidian flames)\b/.test(hay)
+}
+
+function cleanSetParts(card: SoldCard): { year: string; manufacturer: string; setName: string } {
+  let year = (card.year ?? '').trim()
+  let manufacturer = (card.manufacturer ?? '').trim()
+  let setName = (card.setName ?? '').trim()
+
+  const leadYear = setName.match(/^((?:19|20)\d{2})\b\s*/)
+  if (leadYear) {
+    if (!year) year = leadYear[1]!
+    setName = setName.slice(leadYear[0].length).trim()
+  }
+  if (year) {
+    const dupYear = new RegExp(`^${year}\\b\\s*`, 'i')
+    while (dupYear.test(setName)) setName = setName.replace(dupYear, '').trim()
+  }
+  if (manufacturer) {
+    const dupBrand = new RegExp(`^${manufacturer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b\\s*`, 'i')
+    while (dupBrand.test(setName)) setName = setName.replace(dupBrand, '').trim()
+  }
+  return { year, manufacturer, setName }
+}
+
 export function soldQuery(card: SoldCard, grade?: 'raw' | 'psa9' | 'psa10'): string {
-  const base = cardQuery({
-    ...card,
-    officialParallel: hobbyParallel(card.officialParallel) ?? card.officialParallel,
-    printRun: normalizePrintRun(card.printRun) ?? card.printRun,
-  })
+  const pokemon = isPokemonCard(card)
+  const { year, manufacturer, setName } = cleanSetParts(card)
+  const parallel = hobbyParallel(card.officialParallel) ?? card.officialParallel ?? null
+  const printRun = normalizePrintRun(card.printRun) ?? card.printRun ?? null
+
+  // Strip trailing sport word from setName for eBay search so listings that omit "Football"/"Baseball" still match.
+  const searchSet = setName.replace(/\s+(football|baseball|basketball|hockey|soccer)$/i, '').trim() || setName
+  const hasNumberedParallel = Boolean(parallel && printRun)
+
+  const base = pokemon
+    ? [
+        'Pokemon',
+        searchSet,
+        card.playerOrPokemon,
+        card.cardNumber ? card.cardNumber.replace(/^#/, '') : '',
+        parallel,
+        card.language && card.language.toLowerCase() !== 'english' ? card.language : '',
+      ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
+    : cardQuery({
+        ...card,
+        year,
+        manufacturer,
+        setName: searchSet,
+        officialParallel: parallel,
+        printRun,
+        cardNumber: hasNumberedParallel ? '' : card.cardNumber,
+      })
+
   if (grade === 'psa10') return `${base} PSA 10`.trim()
   if (grade === 'psa9') return `${base} PSA 9`.trim()
   return base
@@ -92,22 +147,28 @@ function hasPrintRun(title: string, printRun: string | null | undefined): boolea
   return hay.includes(`/${denom}`) || hay.includes(`#/${denom}`) || new RegExp(`(?:^|[^0-9])${denom}(?:[^0-9]|$)`).test(hay)
 }
 
-function parallelMatches(title: string, parallel: string | null | undefined): boolean {
+function parallelMatches(title: string, parallel: string | null | undefined, pokemon: boolean): boolean {
   const wanted = parallelKey(parallel)
   if (!wanted) {
+    if (pokemon) return true
     const hay = normalizeTitle(title)
-    return !/\b(ref|raywave|prizm|x fractor|xfractor|superfractor|gold|orange|red|blue|green|purple|aqua|pink|wave|pulsar|geometric|lava|leather)\b/i.test(hay)
+    return !/\b(ref|raywave|prizm|x fractor|xfractor|superfractor|gold|orange|red|blue|green|purple|aqua|pink|wave|pulsar|geometric|lava|leather|speckle|mojo|shimmer|prism)\b/i.test(hay)
   }
   const titleKey = parallelKey(title)
   return wanted.split(' ').every((token) => titleKey.includes(token) || normalizeTitle(title).includes(token))
 }
 
 function explicitCardNumbers(title: string): string[] {
-  return [...title.matchAll(/#\s*([a-z0-9-]+)/gi)].map((match) => match[1]!.toLowerCase())
+  return [...title.matchAll(/#\s*([a-z0-9/-]+)/gi)].map((match) => match[1]!.toLowerCase())
 }
 
-function brandMatches(title: string, card: SoldCard): boolean {
+function slashCardNumbers(title: string): string[] {
+  return [...title.matchAll(/\b(\d{1,3}\/\d{1,3})\b/g)].map((match) => match[1]!.toLowerCase())
+}
+
+function brandMatches(title: string, card: SoldCard, pokemon: boolean): boolean {
   const hay = title.toLowerCase()
+  if (pokemon) return true
   const brand = `${card.manufacturer ?? ''} ${card.setName ?? ''}`.toLowerCase()
   if (brand.includes('topps') && !/\btopps\b/.test(hay)) return false
   if (brand.includes('chrome') && !/\bchrome\b/.test(hay)) return false
@@ -118,17 +179,34 @@ function brandMatches(title: string, card: SoldCard): boolean {
 }
 
 export function saleRejectReason(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): string | null {
+  const pokemon = isPokemonCard(card)
   const hay = normalizeTitle(title)
-  if (/\b(lot|reprint|reprints|custom|digital|break)\b/i.test(hay)) return 'lot or reprint'
+  if (/\b(lot|reprint|reprints|custom|digital|break|pick your|you pick|complete your set)\b/i.test(hay)) return 'lot or reprint'
   const player = tokens(card.playerOrPokemon ?? '')
   if (player.length && !player.every((part) => hay.includes(part))) return 'player'
-  if (card.year && !title.includes(card.year)) return 'year'
-  if (!brandMatches(title, card)) return 'set'
-  const explicit = explicitCardNumbers(title)
+  if (card.year) {
+    if (pokemon) {
+      const years = [...title.matchAll(/\b((?:19|20)\d{2})\b/g)].map((m) => m[1]!)
+      if (years.length && !years.includes(card.year)) return 'year'
+    } else if (!title.includes(card.year)) {
+      return 'year'
+    }
+  }
+  if (!brandMatches(title, card, pokemon)) return 'set'
   const number = (card.cardNumber ?? '').replace(/^#/, '').trim().toLowerCase()
-  if (number && explicit.length && !explicit.includes(number)) return 'card number'
-  if (!parallelMatches(title, card.officialParallel)) return 'parallel'
+  if (number) {
+    if (number.includes('/')) {
+      const slashes = slashCardNumbers(title)
+      if (slashes.length && !slashes.includes(number)) return 'card number'
+    } else {
+      const explicit = explicitCardNumbers(title)
+      if (explicit.length && !explicit.includes(number)) return 'card number'
+    }
+  }
+  if (!parallelMatches(title, card.officialParallel, pokemon)) return 'parallel'
   if (normalizePrintRun(card.printRun) && !hasPrintRun(title, card.printRun)) return 'print run'
+  if (card.isAuto && !/\b(auto|autograph|signed)\b/i.test(title)) return 'not auto'
+  if (!card.isAuto && /\b(auto|autograph)\b/i.test(title)) return 'auto mismatch'
   const graded = /\b(psa|bgs|sgc|cgc|tag)\s*\d/i.test(title)
   if (grade === 'raw' && graded) return 'graded'
   if (grade === 'psa10' && !/\bpsa\s*10\b/i.test(title)) return 'not PSA 10'
@@ -140,11 +218,23 @@ export function saleMatchesCard(title: string, card: SoldCard, grade: 'raw' | 'p
   return saleRejectReason(title, card, grade) == null
 }
 
+function soldTimestamp(soldAt: string | null | undefined): number {
+  if (!soldAt) return 0
+  const parsed = Date.parse(soldAt)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+export function sortRecentSales(sales: SoldSale[]): SoldSale[] {
+  return [...sales].sort((a, b) => soldTimestamp(b.soldAt) - soldTimestamp(a.soldAt))
+}
+
 export function compFromSales(sales: SoldSale[]): SoldComp {
-  const prices = sales.map((sale) => sale.price).filter((price) => Number.isFinite(price) && price > 0)
-  if (!prices.length) return NO_SALES
-  const average = Math.round((prices.reduce((sum, price) => sum + price, 0) / prices.length) * 100) / 100
-  return { average, saleCount: prices.length, sourceTag: 'exact', estimationMethod: null }
+  const recent = sortRecentSales(sales)
+    .filter((sale) => Number.isFinite(sale.price) && sale.price > 0)
+    .slice(0, RECENCY_CAP)
+  if (!recent.length) return NO_SALES
+  const average = Math.round((recent.reduce((sum, sale) => sum + sale.price, 0) / recent.length) * 100) / 100
+  return { average, saleCount: recent.length, sourceTag: 'exact', estimationMethod: null }
 }
 
 function decode(text: string): string {
@@ -171,9 +261,9 @@ function saleFromBlock(block: string): SoldSale | null {
     || block.match(/aria-label="([^"]+)"/i)?.[1]
     || '',
   )
-  if (!title || /^shop on ebay$/i.test(title)) return null
+  if (!title || /^shop on ebay$/i.test(title) || /^results matching fewer words$/i.test(title)) return null
   const price = parsePrice(decode(block.match(/(?:s-item__price|s-card__price|su-card-container__price)[^>]*>([\s\S]*?)<\/(?:span|div)>/i)?.[1] || block))
-  const href = block.match(/https:\/\/(?:www\.)?ebay\.com\/itm\/\d+/i)?.[0] || ''
+  const href = block.match(/https:\/\/(?:(?:www|m)\.)?ebay\.com\/itm\/(?:[^"?#\s/]+\/)?\d+/i)?.[0] || ''
   const soldAt = decode(block.match(/Sold\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})/i)?.[1] || '') || null
   const imageUrl = block.match(/<img[^>]+(?:src|data-src)="(https:[^"]+)"/i)?.[1] || null
   if (!price || !href) return null
@@ -206,8 +296,9 @@ export function parseEbaySoldHtml(html: string): SoldSale[] {
   }
   const seen = new Set<string>()
   return sales.filter((sale) => {
-    if (seen.has(sale.url)) return false
-    seen.add(sale.url)
+    const key = ebayItemKey(sale.url) ?? sale.url
+    if (seen.has(key)) return false
+    seen.add(key)
     return true
   })
 }
@@ -216,6 +307,29 @@ export function ebayPageBlocked(status: number, html: string): boolean {
   if (status !== 200 || html.length < 2000) return true
   return /pardon our interruption|captcha|bot challenge|error page \| ebay|splashui\/challenge/i.test(html)
 }
+
+function ebayItemKey(url: string): string | null {
+  const match = url.match(/ebay\.com\/itm\/(?:[^/?#]+\/)?(\d+)/i)
+  return match ? `ebay:${match[1]}` : null
+}
+
+const TRUSTED_COMP_HOSTS = [
+  '130point.com',
+  'sportscardspro.com',
+  'pricecharting.com',
+  'cardhedger.com',
+  'mycardpost.com',
+  'ultraball.com',
+  'pwccmarketplace.com',
+  'fanaticscollect.com',
+  'psacard.com',
+  'goldin.co',
+  'alt.xyz',
+  'courtyard.io',
+  'comc.com',
+  'tcgplayer.com',
+  'myslabs.com',
+]
 
 export function listingUrlAllowed(url: string, platform: string): boolean {
   let parsed: URL
@@ -226,12 +340,18 @@ export function listingUrlAllowed(url: string, platform: string): boolean {
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
   const host = parsed.hostname.toLowerCase()
-  const ebay = host === 'ebay.com' || host.endsWith('.ebay.com') || /^ebay$/i.test(platform)
-  if (ebay) return (host === 'ebay.com' || host === 'www.ebay.com') && /^\/itm\/\d+/.test(parsed.pathname)
-  if (/130point/i.test(platform) || host === '130point.com' || host.endsWith('.130point.com')) {
-    return host === '130point.com' || host.endsWith('.130point.com')
+  const isEbayHost = host === 'ebay.com' || host.endsWith('.ebay.com')
+  if (isEbayHost) {
+    return (host === 'ebay.com' || host === 'www.ebay.com' || host === 'm.ebay.com')
+      && /^\/itm\/(?:[^/]+\/)?\d+/.test(parsed.pathname)
   }
-  return host.includes('.') && parsed.pathname.length > 0
+  if (/130point/i.test(platform)) {
+    return (host === '130point.com' || host.endsWith('.130point.com')) && parsed.pathname.length > 1
+  }
+  if (TRUSTED_COMP_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
+    return parsed.pathname.length > 1
+  }
+  return host.includes('.') && parsed.pathname.length > 1
 }
 
 async function ebayToken(env: EbaySoldEnv): Promise<string | null> {
@@ -277,15 +397,16 @@ async function insightsSales(query: string, env: EbaySoldEnv): Promise<SoldSale[
   }
 }
 
-async function xaiListingSales(query: string, env: EbaySoldEnv): Promise<SoldSale[]> {
+async function xaiListingSales(query: string, grade: 'raw' | 'psa9' | 'psa10', env: EbaySoldEnv): Promise<SoldSale[]> {
   if (!env.XAI_API_KEY) return []
   try {
+    const gradeHint = grade === 'raw' ? 'raw / ungraded (exclude PSA, BGS, SGC, CGC, TAG slabs)' : grade === 'psa10' ? 'PSA 10 graded' : 'PSA 9 graded'
     const result = await callGrok({
       apiKey: env.XAI_API_KEY,
       model: env.RESEARCH_MODEL || env.MODEL || 'grok-4.20-0309-non-reasoning',
       search: true,
-      system: 'Find individual sold listings only. Search eBay sold, 130point, and similar sold-listing pages. Return JSON only: {"sales":[{"title":"...","price":1.5,"soldAt":"2026-12-19","url":"https://...","platform":"eBay","imageUrl":null}]}. Each sale must be one real listing with its own URL. Do not return an average, estimate, price guide, or any computed price. If you cannot find a listing URL, omit that sale.',
-      text: `Sold listings for: ${query}`,
+      system: 'Search for up to 5 most recent individual completed/sold listings on eBay, 130point, SportsCardsPro, PriceCharting, CardHedger, MyCardPost, UltraBall, PWCC, Fanatics Collect, or Goldin for the exact trading card requested. Return JSON only: {"sales":[{"title":"...","price":1.5,"soldAt":"2026-12-19","url":"https://...","platform":"eBay","imageUrl":null}]}. Each entry must be one real individual completed sale with its exact sold price, date if shown, and URL (either the eBay item URL or the sold-history card page URL where that individual sale appears). Never return an estimated price, average, or price guide value as a sale. If no individual completed sales exist, return {"sales":[]}.',
+      text: `Find up to 5 most recent individual sold listings (${gradeHint}) for: ${query}`,
       format: {
         name: 'sold_listings',
         schema: {
@@ -320,15 +441,16 @@ async function xaiListingSales(query: string, env: EbaySoldEnv): Promise<SoldSal
   }
 }
 
-function qualify(sales: SoldSale[], card: SoldCard, grade: 'raw' | 'psa9' | 'psa10'): SoldSale[] {
+export function qualify(sales: SoldSale[], card: SoldCard, grade: 'raw' | 'psa9' | 'psa10'): SoldSale[] {
   const seen = new Set<string>()
-  return sales.filter((sale) => {
+  const kept = sales.filter((sale) => {
     if (!listingUrlAllowed(sale.url, sale.platform) || !saleMatchesCard(sale.title, card, grade)) return false
-    const key = sale.url || `${sale.title}|${sale.price}|${sale.soldAt}`
+    const key = ebayItemKey(sale.url) ?? `${sale.url}|${sale.title.toLowerCase()}|${sale.price}|${sale.soldAt ?? ''}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
+  return sortRecentSales(kept).slice(0, RECENCY_CAP)
 }
 
 export async function fetchSoldSales(
@@ -346,7 +468,7 @@ export async function lookupSoldSales(
   env: EbaySoldEnv,
 ): Promise<{ sales: SoldSale[]; source: SoldSource }> {
   const query = soldQuery(card, grade)
-  const cacheKey = `sold:v4:${grade}:${query}`.toLowerCase()
+  const cacheKey = `sold:v5:${grade}:${query}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as { sales: SoldSale[]; source: SoldSource }
@@ -361,7 +483,7 @@ export async function lookupSoldSales(
     return found
   }
 
-  const listed = qualify(await xaiListingSales(query, env), card, grade)
+  const listed = qualify(await xaiListingSales(query, grade, env), card, grade)
   if (listed.length) {
     const found = { sales: listed, source: 'xai-listings' as const }
     if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 6 })

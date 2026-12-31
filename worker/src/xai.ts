@@ -1,6 +1,6 @@
 import { friendlyXaiError } from './xaiError'
 
-const XAI_RESPONSES_URL = 'https://api.grok.com/v1/responses'
+const XAI_RESPONSES_URL = 'https://api.x.ai/v1/responses'
 
 export interface JsonSchemaFormat {
   name: string

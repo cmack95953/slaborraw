@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { suggestChecklistCard, suggestSets, type ChecklistHit, type SetSuggestion } from '../lib/api'
+import { fullSetName, parseSetInput } from '../lib/cardLabel'
 import type { CardIdentification } from '../types'
 
 export function SetEditSheet({
@@ -27,8 +28,7 @@ export function SetEditSheet({
 
   useEffect(() => {
     if (!open || !card) return
-    const initial = [card.year, card.manufacturer, card.setName].filter(Boolean).join(' ')
-    setSetQuery(initial)
+    setSetQuery(fullSetName(card))
     setCardNumber(card.cardNumber || '')
     setPicked(null)
     setChecklist(null)
@@ -76,15 +76,13 @@ export function SetEditSheet({
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault()
-          const set = picked ?? {
-            label: setQuery.trim(),
-            year: card.year,
-            manufacturer: card.manufacturer,
-            setName: setQuery.trim() || card.setName,
-            sport: card.sportOrCategory,
-          }
+          const set = picked ?? parseSetInput(setQuery, card)
           if (!set.setName || (!setOnly && !cardNumber.trim())) return
-          onConfirm({ set, cardNumber: setOnly ? (card.cardNumber || '') : cardNumber.trim(), checklist: setOnly ? null : checklist })
+          onConfirm({
+            set,
+            cardNumber: setOnly ? (card.cardNumber || '') : cardNumber.trim(),
+            checklist: setOnly ? null : checklist,
+          })
         }}
       >
         <h2 className="text-base font-semibold text-white">{setOnly ? 'Change set' : 'Fix set and card #'}</h2>

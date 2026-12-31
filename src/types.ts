@@ -19,6 +19,21 @@ export interface PriceComp {
   estimationMethod: string | null
 }
 
+export interface DecisionSteps {
+  setGuess: string
+  setQuestion: string | null
+  playerName: string
+  isBaseDesign: boolean
+  insertOrSubset: string | null
+  isParallel: boolean
+  isNumbered: boolean
+  serialText: string | null
+  isAuto: boolean
+  autoStyle: 'on-card' | 'sticker' | null
+  color: string | null
+  refractorPattern: string | null
+}
+
 export interface CardIdentification {
   year: string
   manufacturer: string
@@ -52,6 +67,7 @@ export interface CardIdentification {
   uniformLevel?: 'pro' | 'college' | 'unknown'
   candidateSets?: SetCandidate[]
   manualVerified?: boolean
+  decisionSteps?: DecisionSteps | null
 }
 
 export interface SetCandidate {

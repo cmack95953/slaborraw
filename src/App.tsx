@@ -34,6 +34,7 @@ import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings }
 import type { CardAnalysis, CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 import { catalogParallels, genericParallels } from '../worker/src/parallelCatalog'
 import { correctCardYear } from '../worker/src/cardYear'
+import { normalizeSetFields } from './lib/cardLabel'
 import { readCueMappings, readSessionSets, rememberCueMapping, rememberSessionSet } from './lib/sessionMemory'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
@@ -280,7 +281,7 @@ export default function App() {
             },
           }
         : analysis
-      let identified = { ...confirmed, identification: correctCardYear(confirmed.identification) }
+      let identified = { ...confirmed, identification: confirmed.identification.manualVerified ? confirmed.identification : correctCardYear(confirmed.identification) }
       let soldSales = undefined as QueueCard['soldSales']
       let priceSource = undefined as string | undefined
       if (isNativeApp()) {
@@ -592,11 +593,17 @@ export default function App() {
     const current = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
     const identification = current?.analysis?.identification ?? current?.previewIdentification
     if (!current || !identification) return
-    const nextId = {
-      ...identification,
+    const normalizedSet = normalizeSetFields({
       year: candidate.year || identification.year,
       manufacturer: candidate.manufacturer || identification.manufacturer,
       setName: candidate.setName || identification.setName,
+      sportOrCategory: identification.sportOrCategory,
+    })
+    const nextId = {
+      ...identification,
+      year: normalizedSet.year,
+      manufacturer: normalizedSet.manufacturer,
+      setName: normalizedSet.setName,
       subsetInsert: candidate.subsetInsert ?? identification.subsetInsert,
       cardNumber: candidate.cardNumber || identification.cardNumber,
       officialParallel: candidate.officialParallel ?? identification.officialParallel,
@@ -605,10 +612,14 @@ export default function App() {
       confidence: 'high' as const,
       manualVerified: true,
       needsBack: false,
+      candidateSets: [],
       verificationSources: ['manual'],
+      decisionSteps: identification.decisionSteps
+        ? { ...identification.decisionSteps, setGuess: [normalizedSet.year, normalizedSet.manufacturer, normalizedSet.setName].filter(Boolean).join(' '), setQuestion: null }
+        : identification.decisionSteps,
     }
     rememberSessionSet(nextId)
-    rememberCueMapping([identification.manufacturer, identification.setName, identification.sportOrCategory, identification.team].filter(Boolean).join(' '), nextId)
+    rememberCueMapping([identification.manufacturer, identification.setName, identification.sportOrCategory].filter(Boolean).join(' '), nextId)
     patch(id, {
       previewIdentification: nextId,
       previewName: nextId.playerOrPokemon,
@@ -618,7 +629,7 @@ export default function App() {
       stageLabel: 'Repricing',
       error: null,
     })
-    void repriceIdentity(id, correctCardYear(nextId), current)
+    void repriceIdentity(id, nextId, current)
   }
 
   function retryCard(id: string) {
@@ -722,15 +733,23 @@ export default function App() {
     id: string,
     next: { set: SetSuggestion; cardNumber: string; checklist: ChecklistHit | null },
   ) {
-    const current = queue.find((card) => card.id === id) ?? history.find((card) => card.id === id)
+    const current = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
     const identification = current?.analysis?.identification ?? current?.previewIdentification
+    setSetEditId(null)
     if (!current || !identification) return
     const setOnly = setEditMode === 'set'
-    const nextId = {
-      ...identification,
+    const normalizedSet = normalizeSetFields({
       year: next.set.year || identification.year,
       manufacturer: next.set.manufacturer || identification.manufacturer,
       setName: next.set.setName || identification.setName,
+      sportOrCategory: (next.set.sport as CardIdentification['sportOrCategory']) || identification.sportOrCategory,
+    })
+    const nextId: CardIdentification = {
+      ...identification,
+      year: normalizedSet.year,
+      manufacturer: normalizedSet.manufacturer,
+      setName: normalizedSet.setName,
+      sportOrCategory: (normalizedSet.sportOrCategory as CardIdentification['sportOrCategory']) || identification.sportOrCategory,
       cardNumber: setOnly ? identification.cardNumber : (next.checklist?.cardNumber || next.cardNumber),
       playerOrPokemon: setOnly ? identification.playerOrPokemon : (next.checklist?.playerOrPokemon || identification.playerOrPokemon),
       subsetInsert: setOnly ? identification.subsetInsert : (next.checklist?.subsetInsert ?? identification.subsetInsert),
@@ -741,11 +760,15 @@ export default function App() {
       confidence: 'high' as const,
       manualVerified: true,
       needsBack: false,
+      candidateSets: [],
       verificationSources: ['manual'],
+      decisionSteps: identification.decisionSteps
+        ? { ...identification.decisionSteps, setGuess: [normalizedSet.year, normalizedSet.manufacturer, normalizedSet.setName].filter(Boolean).join(' '), setQuestion: null }
+        : identification.decisionSteps,
     }
     rememberSessionSet(nextId)
-    rememberCueMapping([identification.manufacturer, identification.setName, identification.sportOrCategory, identification.team].filter(Boolean).join(' '), nextId)
-    await repriceIdentity(id, correctCardYear(nextId), current)
+    rememberCueMapping([identification.manufacturer, identification.setName, identification.sportOrCategory].filter(Boolean).join(' '), nextId)
+    await repriceIdentity(id, nextId, current)
     if (passcode && !demoMode) {
       const parallels = await fetchSetParallels(passcode, {
         year: nextId.year,
@@ -754,28 +777,40 @@ export default function App() {
         sport: nextId.sportOrCategory,
       }).catch(() => [])
       if (parallels.length) {
-        const kept = parallels.some((item) => item.officialParallel === nextId.officialParallel && item.printRun === nextId.printRun)
-        const refreshed = { ...nextId, variants: parallels, officialParallel: kept ? nextId.officialParallel : nextId.officialParallel, printRun: kept ? nextId.printRun : nextId.printRun }
-        setQueue((cards) => cards.map((card) => card.id === id ? { ...card, previewIdentification: refreshed, analysis: card.analysis ? { ...card.analysis, identification: refreshed } : card.analysis } : card))
+        const mergeParallels = (card: QueueCard) => {
+          if (card.id !== id) return card
+          const latestId = card.analysis?.identification ?? card.previewIdentification
+          if (!latestId) return card
+          const updatedId = { ...latestId, variants: parallels }
+          return {
+            ...card,
+            previewIdentification: updatedId,
+            analysis: card.analysis ? { ...card.analysis, identification: updatedId } : card.analysis,
+          }
+        }
+        setQueue((cards) => cards.map(mergeParallels))
+        setHistory((cards) => cards.map(mergeParallels))
       }
     }
-    setSetEditId(null)
   }
 
   async function applyVariant(id: string, variant: CardVariant, isAuto: boolean) {
-    const current = queue.find((card) => card.id === id) ?? history.find((card) => card.id === id)
+    const current = queueRef.current.find((card) => card.id === id) ?? historyRef.current.find((card) => card.id === id)
     const identification = current?.analysis?.identification ?? current?.previewIdentification
     if (!current || !identification) return
-    const nextId = {
+    const nextId: CardIdentification = {
       ...identification,
       officialParallel: variant.officialParallel,
       printRun: variant.printRun,
       subsetInsert: variant.subsetInsert ?? identification.subsetInsert,
       isAuto,
+      manualVerified: true,
+      decisionSteps: identification.decisionSteps
+        ? { ...identification.decisionSteps, isParallel: Boolean(variant.officialParallel), isAuto }
+        : identification.decisionSteps,
     }
     setVariantId(null)
-    rememberCueMapping([identification.manufacturer, identification.setName, identification.officialParallel, identification.sportOrCategory].filter(Boolean).join(' '), nextId)
-    await repriceIdentity(id, correctCardYear(nextId), current)
+    await repriceIdentity(id, nextId, current)
   }
 
   async function repriceIdentity(id: string, identification: CardIdentification, current: QueueCard) {
@@ -846,7 +881,7 @@ export default function App() {
   async function priceManualCard(id: string, identification: CardIdentification) {
     const current = queueRef.current.find((card) => card.id === id)
     const requestId = (current?.priceRequestId ?? 0) + 1
-    const nextId = correctCardYear(identification)
+    const nextId = identification.manualVerified ? identification : correctCardYear(identification)
     patch(id, {
       status: 'analyzing',
       error: null,

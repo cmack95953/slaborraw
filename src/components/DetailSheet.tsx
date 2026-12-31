@@ -130,6 +130,17 @@ export function DetailSheet({
           <TraitBadges card={analysis.identification} />
         </button>
       ) : null}
+      {analysis?.identification.decisionSteps ? (
+        <div className="mb-3 rounded-2xl border border-white/10 bg-[#0f172a] px-3 py-2 text-xs text-slate-300">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            <span>{analysis.identification.decisionSteps.isBaseDesign ? 'Base design' : (analysis.identification.decisionSteps.insertOrSubset || 'Insert')}</span>
+            {analysis.identification.decisionSteps.color ? <span>Color: {analysis.identification.decisionSteps.color}</span> : null}
+            {analysis.identification.decisionSteps.refractorPattern ? <span>Pattern: {analysis.identification.decisionSteps.refractorPattern}</span> : null}
+            {analysis.identification.decisionSteps.serialText ? <span>Serial: {analysis.identification.decisionSteps.serialText}</span> : null}
+            {analysis.identification.decisionSteps.isAuto ? <span>Auto{analysis.identification.decisionSteps.autoStyle ? ` (${analysis.identification.decisionSteps.autoStyle})` : ''}</span> : null}
+          </div>
+        </div>
+      ) : null}
       {analysis?.identification.slabbed ? (
         <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-200">Already graded. Collection value is the held grade price.</p>
       ) : verdict ? (
