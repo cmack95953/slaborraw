@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { correctCardYear } from '../../worker/src/cardYear'
-import { compFromSales, saleMatchesCard, soldQuery } from '../../worker/src/soldComps'
+import { compFromSales, parseEbaySoldHtml, saleMatchesCard, soldQuery } from '../../worker/src/soldComps'
 
 const card = {
   year: '2026',
@@ -18,6 +18,21 @@ describe('sold comps', () => {
     expect(saleMatchesCard('2026 Topps Chrome Mason Graham #70', card)).toBe(false)
     expect(saleMatchesCard('2026 Topps Chrome Mason Graham Blue Refractor /150 #70', card)).toBe(false)
     expect(saleMatchesCard('2026 Topps Chrome Mason Graham Blue RayWave /150 #70 PSA 10', card)).toBe(false)
+    expect(saleMatchesCard('2026 Topps Chrome Mason Graham Blue Ray Wave Refractor /150 #70', card)).toBe(true)
+    expect(saleMatchesCard('Lot of 2026 Topps Chrome Mason Graham Blue RayWave /150 #70', card)).toBe(false)
+    expect(saleMatchesCard('2026 Topps Chrome Mason Graham #170', { ...card, officialParallel: null, printRun: null })).toBe(false)
+  })
+
+  it('parses sold title, price, date, url, and image from eBay HTML', () => {
+    const html = `<li class="s-item"><a class="s-item__link" href="https://www.ebay.com/itm/123"><img src="https://i.ebayimg.com/card.jpg" /></a><div class="s-item__title">2026 Topps Chrome Mason Graham Blue RayWave /150 #70</div><span class="s-item__price">$1.04</span><span>Sold Dec 24, 2026</span></li>`
+    expect(parseEbaySoldHtml(html)).toEqual([{
+      title: '2026 Topps Chrome Mason Graham Blue RayWave /150 #70',
+      price: 1.04,
+      soldAt: 'Dec 24, 2026',
+      url: 'https://www.ebay.com/itm/123',
+      platform: 'eBay',
+      imageUrl: 'https://i.ebayimg.com/card.jpg',
+    }])
   })
 
   it('averages the real sold prices', () => {

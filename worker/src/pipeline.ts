@@ -475,7 +475,7 @@ function takeSearch(input: PipelineInput): PipelineInput {
 
 async function fetchScanComps(input: PipelineInput, card: CardAnalysis['identification']) {
   try {
-    const comps = await priceFromSoldSales(card, { ...(input.ebay ?? {}), SLABORRAW_KV: input.kv })
+    const comps = await priceFromSoldSales(card, { ...(input.ebay ?? {}), XAI_API_KEY: input.ebay?.XAI_API_KEY || input.apiKey, RESEARCH_MODEL: input.researchModel, SLABORRAW_KV: input.kv })
     return { raw: comps.raw, psa9: comps.psa9, psa10: comps.psa10, confidence: comps.confidence, urls: comps.sourceUrls, notes: comps.marketNotes, citations: [] as string[], ms: 0 }
   } catch {
     return { raw: UNAVAILABLE_COMP, psa9: UNAVAILABLE_COMP, psa10: UNAVAILABLE_COMP, confidence: 'low' as const, urls: [], notes: [], citations: [], ms: 0 }
