@@ -7,10 +7,11 @@ describe('card labels', () => {
     expect(scanHeader({ cardNumber: '', setName: 'Error', officialParallel: 'Base' })).toBe('Card details pending · Base')
   })
 
-  it('asks for the back when the front read is incomplete or low confidence', () => {
-    expect(identifyNeedsBack({ year: '2024', setName: 'Black & White', cardNumber: '', confidence: 'high' }, 1)).toBe(true)
-    expect(identifyNeedsBack({ year: '2024', setName: 'Black & White', cardNumber: '1', confidence: 'low' }, 1)).toBe(true)
-    expect(identifyNeedsBack({ year: '2024', setName: 'Black & White', cardNumber: '1', confidence: 'high' }, 1)).toBe(false)
-    expect(identifyNeedsBack({ year: '', setName: '', cardNumber: '', confidence: 'low' }, 2)).toBe(false)
+  it('does not require the back just because the number, set, or year is hidden', () => {
+    expect(identifyNeedsBack({ playerOrPokemon: 'Mason Graham', confidence: 'medium', candidateSets: [{}, {}] }, 1)).toBe(false)
+    expect(identifyNeedsBack({ playerOrPokemon: 'Mason Graham', confidence: 'high', candidateSets: [] }, 1)).toBe(false)
+    expect(identifyNeedsBack({ playerOrPokemon: '', confidence: 'low', candidateSets: [] }, 1)).toBe(true)
+    expect(identifyNeedsBack({ playerOrPokemon: 'Mason Graham', confidence: 'low', candidateSets: [{}, {}] }, 1)).toBe(true)
+    expect(identifyNeedsBack({ playerOrPokemon: '', confidence: 'low' }, 2)).toBe(false)
   })
 })

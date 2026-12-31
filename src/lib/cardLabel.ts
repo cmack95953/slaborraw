@@ -21,13 +21,11 @@ export function scanHeader(card: {
 }
 
 export function identifyNeedsBack(card: {
-  year?: string | null
-  setName?: string | null
-  cardNumber?: string | null
+  playerOrPokemon?: string | null
   confidence?: string | null
-  setConfidence?: string | null
+  candidateSets?: Array<unknown> | null
 } | null, imageCount: number): boolean {
   if (!card || imageCount >= 2) return false
-  if (card.setConfidence && card.setConfidence !== 'high') return true
-  return !cleanCardField(card.year) || !cleanCardField(card.setName) || !cleanCardField(card.cardNumber) || card.confidence === 'low'
+  if (!cleanCardField(card.playerOrPokemon)) return true
+  return card.confidence === 'low' && (card.candidateSets?.length ?? 0) >= 2
 }

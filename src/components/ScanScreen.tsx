@@ -40,6 +40,7 @@ export function ScanScreen({
   backMode,
   onPickSet,
   onEditSet,
+  onConfirmBack,
   hint,
 }: {
   cards: QueueCard[]
@@ -63,6 +64,7 @@ export function ScanScreen({
   backMode: boolean
   onPickSet: (id: string, candidate: import('../types').SetCandidate) => void
   onEditSet: (id: string) => void
+  onConfirmBack: (id: string) => void
   hint?: string | null
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -160,8 +162,8 @@ export function ScanScreen({
 
   return (
     <div className="fixed inset-0 z-40 flex h-[100dvh] flex-col overflow-hidden bg-[#0b1220] text-white">
-      <div ref={viewRef} className="relative min-h-0 flex-1 overflow-hidden bg-black" onClick={() => void snap()}>
-        <video ref={videoRef} className="h-full w-full object-cover" playsInline muted autoPlay />
+      <div ref={viewRef} className="scan-camera" onClick={() => void snap()}>
+        <video ref={videoRef} playsInline muted autoPlay />
         <div className="pointer-events-none absolute inset-0">
           <div
             className={`absolute rounded-[18px] border-[3px] ${frameFlash ? 'border-white' : 'border-emerald-400'} shadow-[0_0_0_999px_rgba(2,6,23,0.28)]`}
@@ -209,7 +211,7 @@ export function ScanScreen({
         ) : null}
       </div>
 
-      <section className="flex max-h-[48dvh] shrink-0 flex-col overflow-hidden rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
+      <section className="flex max-h-[42dvh] shrink-0 flex-col overflow-hidden rounded-t-[28px] bg-[#0f172a] px-4 pt-3 safe-bottom">
         {error ? (
           <div className="mb-2 rounded-2xl bg-black/40 p-3 text-center text-sm">
             <p>{error}</p>
@@ -255,6 +257,7 @@ export function ScanScreen({
               onRetry={() => onRetry(current.id)}
               onPickSet={(candidate) => onPickSet(current.id, candidate)}
               onEditSet={() => onEditSet(current.id)}
+              onConfirmBack={() => onConfirmBack(current.id)}
               onCondition={(condition) => onCondition(current.id, condition)}
               onGraded={() => onGraded(current.id)}
               onQuantity={(quantity) => onQuantity(current.id, quantity)}
@@ -292,6 +295,7 @@ function ScanResult({
   onRetry,
   onPickSet,
   onEditSet,
+  onConfirmBack,
 }: {
   card: QueueCard
   fastMode: boolean
@@ -300,6 +304,7 @@ function ScanResult({
   onRetry: () => void
   onPickSet: (candidate: import('../types').SetCandidate) => void
   onEditSet: () => void
+  onConfirmBack: () => void
   onCondition: (condition: RawCondition) => void
   onGraded: () => void
   onQuantity: (quantity: number) => void
@@ -329,8 +334,8 @@ function ScanResult({
           {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-white">Flip it — scan the back</p>
-          <p className="mt-1 text-xs leading-4 text-slate-300">{card.error || 'The front did not show the card number, set, or year.'}</p>
+          <p className="text-sm font-semibold text-white">{card.pregradePending ? 'Scan the back for the pre-grade' : 'Scan the back to confirm'}</p>
+          <p className="mt-1 text-xs leading-4 text-slate-300">{card.error || 'The next photo will be used as the back of this card.'}</p>
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={onEdit} className="h-9 rounded-full border border-white/15 px-3 text-xs font-semibold">Search</button>
             <button type="button" onClick={onRemove} className="h-9 rounded-full bg-rose-500/20 px-3 text-xs font-semibold text-rose-100">Remove</button>
@@ -438,6 +443,20 @@ function ScanResult({
             Recent Solds
           </button>
         </div>
+        {id?.candidateSets?.length && id.setConfidence !== 'high' ? (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {id.candidateSets.slice(0, 3).map((candidate) => (
+              <button key={candidate.label} type="button" onClick={() => onPickSet(candidate)} className="rounded-full bg-white/10 px-2 py-1 text-[11px] text-white">
+                {candidate.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {id?.needsBack && card.images.length < 2 ? (
+          <button type="button" onClick={onConfirmBack} className="mt-2 h-8 rounded-full border border-white/15 px-3 text-[11px] font-semibold text-slate-200">
+            Scan back to confirm
+          </button>
+        ) : null}
       </div>
     </div>
   )

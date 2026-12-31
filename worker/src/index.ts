@@ -308,7 +308,7 @@ export default {
 
       const { images, textOverride, textOnly } = parsed.data
       const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? `v5:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
+        ? `v6:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
         : ''
 
       if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {

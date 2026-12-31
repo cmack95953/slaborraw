@@ -79,6 +79,22 @@ button, input, textarea { font: inherit; }
   animation: shimmer 1.2s linear infinite;
 }
 
+.scan-camera {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.scan-camera video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .scan-flight {
   animation: scan-flight 0.5s ease-in forwards;
 }

@@ -18,7 +18,6 @@ import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQ
 import { DEMO_ANALYSES } from './lib/demoData'
 import { EbayListSheet } from './components/EbayListSheet'
 import type { SetCandidate } from './types'
-import { identifyNeedsBack } from './lib/cardLabel'
 import { friendlyScanError } from './lib/friendlyError'
 import { blobToDataUrl, compressImage, hashBlob, makeThumb } from './lib/compress'
 import { loadHistory, putHistory, putHistoryMany, type HistoryRecord } from './lib/historyDb'
@@ -203,18 +202,6 @@ export default function App() {
             ),
         },
       )
-      if (identifyNeedsBack(analysis.identification, images.length)) {
-        patch(card.id, {
-          status: 'queued',
-          awaitingBack: true,
-          analysis: null,
-          error: analysis.identification.backReason || 'The front did not show the card number, set, or year.',
-          stageLabel: 'Flip it — scan the back',
-          previewName: analysis.identification.playerOrPokemon || null,
-          previewIdentification: analysis.identification,
-        })
-        return
-      }
       const finished = { ...card, status: 'done' as const, analysis, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: analysis.identification.playerOrPokemon }
       patch(card.id, finished)
       if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
@@ -233,11 +220,11 @@ export default function App() {
       }
       if (error instanceof NeedsBackError) {
         patch(card.id, {
-          status: 'queued',
-          awaitingBack: true,
+          status: 'done',
+          awaitingBack: false,
           analysis: null,
-          error: error.reason,
-          stageLabel: 'Flip it — scan the back',
+          error: 'Set not confirmed. Pick a candidate or search.',
+          stageLabel: 'Unconfirmed set',
           previewName: error.identification?.playerOrPokemon || null,
           previewIdentification: error.identification,
         })
@@ -972,6 +959,10 @@ export default function App() {
           onRetry={retryCard}
           backMode={scanCards.some((card) => card.awaitingBack)}
           onPickSet={(id, candidate) => void pickCandidate(id, candidate)}
+          onConfirmBack={(id) => {
+            patch(id, { awaitingBack: true, error: 'Scan the back to confirm this match.', stageLabel: 'Scan back to confirm' })
+            setScanHint('Scan the back to confirm')
+          }}
           onCondition={(id, condition: RawCondition) => patch(id, { condition, holdingKind: 'raw' })}
           onGraded={(id) => patch(id, { holdingKind: 'psa10', holdingLabel: 'PSA 10' })}
           onQuantity={(id, quantity) => patch(id, { quantity })}

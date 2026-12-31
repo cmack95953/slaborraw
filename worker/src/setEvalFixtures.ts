@@ -70,7 +70,7 @@ export const SET_EVAL_CASES: SetEvalCase[] = [
   {
     id: 'mike-trout-bw-no-number',
     imageCount: 1,
-    expectNeedsBack: true,
+    expectNeedsBack: false,
     evidence: {
       playerOrPokemon: 'Mike Trout',
       team: 'Los Angeles Angels',
@@ -136,7 +136,7 @@ export const SET_EVAL_CASES: SetEvalCase[] = [
   {
     id: 'nolan-mclean-toploader',
     imageCount: 1,
-    expectNeedsBack: true,
+    expectNeedsBack: false,
     evidence: {
       playerOrPokemon: 'Nolan McLean',
       team: 'New York Mets',

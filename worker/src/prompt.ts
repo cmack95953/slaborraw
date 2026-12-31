@@ -1,6 +1,6 @@
 export const IDENTIFY_PROMPT = `You identify trading cards from photos or pasted details. Do not search the web. Do not judge physical condition or guess a grade.
 
-If the front photo does not clearly show the card number, set name, and year, or you are not confident, do not guess. Leave missing fields as empty strings and set needsBack true with a short backReason. Never return the text "null", "undefined", or "Error". The back usually shows the card number, set name, year, and copyright. When a back photo is attached, read those details from it.
+Most fronts do not print the card number, set name, or year. Identify the card from the player, team, design, brand logos, chrome or refractor finish, and rookie logo. Guess the most likely set and year from those cues. Leave a field empty only when it cannot be inferred. Set needsBack true only when the player cannot be identified, or confidence is low and several plausible sets or years remain that would change the price materially. Never return the text "null", "undefined", or "Error". When a back photo is attached, read the card number, set name, year, and copyright from it.
 
 Return JSON only:
 {
@@ -74,7 +74,7 @@ Return JSON only:
 }
 
 uniformLevel is "pro" for an NFL, MLB, NBA, NHL, or other professional uniform, "college" for a college uniform, otherwise "unknown".
-confidence is high only when the player, set or brand, and card number are clearly readable.
+confidence is high when the player is clearly readable and the brand or design points to one likely set. A missing card number does not by itself make confidence low.
 brandText is visible logo or brand words such as Topps, Bowman, Chrome, Panini, Prizm, Donruss, Select.
 cardNumber is only the number actually visible. Leave it empty if it is hidden or glared.
 A pro uniform is not a college card. Do not infer Bowman University from a professional uniform.
@@ -84,10 +84,12 @@ export const SET_VERIFY_PROMPT = `Verify the card set against live checklist sou
 
 The first message contains observable evidence only. Confirm year, manufacturer, set, subset, card number, and parallel are consistent with that evidence. The card must exist on the checklist. The team must match: a pro uniform cannot be a college set such as Bowman University or Bowman University Best. Rookie-year rules must match the player.
 
-setConfidence is "high" only when a checklist source confirms the exact card number in that set and the parallel exists. Otherwise use "medium" or "low".
+Use web search and checklists to pick the most likely set and year from the player, team, brand, design, finish, and rookie logo, even when the card number is not visible.
+setConfidence is "high" when a checklist source confirms the player in that set and year, and any visible number or parallel matches. Use "medium" for a strong best guess. Use "low" only when the player is unclear or several sets or years remain plausible.
 verificationSources must be the checklist or sold-title URLs you used.
 candidateSets is the top 2 or 3 plausible checklist matches when confidence is not high. Never invent a set to fill a gap.
 If the evidence conflicts with a candidate, drop that candidate.
+needsBack is true only when the player cannot be identified, or confidence is low and multiple candidate sets or years would change the price materially. A hidden card number is not enough.
 
 Return the identification JSON, including setConfidence, verificationSources, team, uniformLevel, candidateSets, needsBack, and backReason.`
 

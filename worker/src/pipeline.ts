@@ -89,7 +89,8 @@ function cleanIdentification(card: CardAnalysis['identification']): CardAnalysis
 
 function shouldAskForBack(card: CardAnalysis['identification'], imageCount: number, textOnly: boolean): boolean {
   if (textOnly || imageCount >= 2) return false
-  return Boolean(card.needsBack) || card.setConfidence !== 'high' || card.confidence === 'low' || blankField(card.year) || blankField(card.setName) || blankField(card.cardNumber)
+  if (blankField(card.playerOrPokemon)) return true
+  return card.confidence === 'low' && (card.candidateSets?.length ?? 0) >= 2
 }
 
 export interface PipelineInput {
@@ -137,13 +138,15 @@ export async function runPipeline(
     emit({ type: 'needsPick', identification: identified.card, name: identified.card.playerOrPokemon || undefined })
     throw new NeedsPickSignal(identified.card)
   }
-  if (shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim())) || identified.card.setConfidence !== 'high' && input.images.length < 2 && !input.textOnly?.trim()) {
-    const reason = identified.card.backReason?.trim() || 'The front did not show the card number, set, or year.'
-    emit({ type: 'needsBack', reason, identification: identified.card, name: identified.card.playerOrPokemon || undefined })
-    throw new NeedsBackSignal(reason, identified.card)
+  identified.card = {
+    ...identified.card,
+    needsBack: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim())),
+    backReason: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim()))
+      ? (identified.card.backReason?.trim() || 'Scan the back to confirm this match.')
+      : null,
   }
-  if (!identified.card.playerOrPokemon.trim() || !identified.card.setName.trim() || !identified.card.year.trim() || !identified.card.cardNumber.trim()) {
-    throw new Error('Could not read the set or card number from the front and back. Retry, or search manually.')
+  if (!identified.card.playerOrPokemon.trim() && !identified.card.setName.trim() && !identified.card.year.trim()) {
+    throw new Error('Could not identify this card. Retry, scan the back, or search manually.')
   }
   timings.identify = identified.ms
 
@@ -350,7 +353,7 @@ async function identifyCard(input: PipelineInput, hint: string) {
 
   const manualSet = Boolean(input.textOverride?.trim() || input.textOnly?.trim())
   const knownSet = Boolean(evidence.visibleSetText.trim()) || manualSet
-  const skipSearch = evidence.confidence === 'high' && knownSet
+  const skipSearch = evidence.confidence === 'high' && knownSet && Boolean(evidence.yearText.trim()) && Boolean(evidence.cardNumber.trim())
   const cachedVerify = !skipSearch && input.kv && evidence.cardNumber
     ? await input.kv.get(`verify:${evidence.visibleSetText}|${evidence.cardNumber}|${evidence.playerOrPokemon}`.toLowerCase())
     : null
@@ -414,8 +417,9 @@ async function identifyCard(input: PipelineInput, hint: string) {
     ...verified.data,
     playerOrPokemon: verified.data.playerOrPokemon || evidence.playerOrPokemon,
     cardNumber: decision.setName ? (verified.data.cardNumber || evidence.cardNumber) : verified.data.cardNumber,
-    setName: decision.rejected ? '' : verified.data.setName,
-    year: decision.rejected ? '' : verified.data.year,
+    setName: decision.setName,
+    year: decision.year,
+    manufacturer: decision.manufacturer || verified.data.manufacturer,
     isAuto: verified.data.isAuto || evidence.isAuto,
     isRelic: verified.data.isRelic || evidence.isRelic,
     relicType: verified.data.relicType ?? evidence.relicType,
@@ -472,9 +476,9 @@ function identificationFromEvidence(evidence: z.infer<typeof evidenceSchema>, hi
     relicType: evidence.relicType,
     serial: evidence.serial,
     variants: [],
-    needsBack: evidence.confidence !== 'high' || !evidence.cardNumber,
-    backReason: evidence.confidence !== 'high' || !evidence.cardNumber ? 'Scan the back for the card number, set, and year.' : null,
-    setConfidence: evidence.confidence === 'high' && evidence.visibleSetText && evidence.cardNumber ? 'high' : 'medium',
+    needsBack: !evidence.playerOrPokemon.trim(),
+    backReason: !evidence.playerOrPokemon.trim() ? 'The player could not be identified from the front.' : null,
+    setConfidence: evidence.confidence === 'high' && evidence.visibleSetText && evidence.yearText ? 'medium' : evidence.confidence === 'low' ? 'low' : 'medium',
     verificationSources: [],
     team: evidence.team,
     uniformLevel: evidence.uniformLevel,

@@ -61,28 +61,36 @@ export function decideSetConfidence(
   evidence: SetEvidence,
   verification: SetVerification,
 ): { setConfidence: SetConfidence; needsBack: boolean; rejected: boolean; reason: string | null } {
-  const missingNumber = !evidence.cardNumber.trim() && !verification.cardNumber.trim()
+  const playerMissing = !evidence.playerOrPokemon.trim()
   const conflict = uniformConflictsWithSet(evidence, verification.setName, verification.subsetInsert)
-  const confirmed = verification.checklistConfirmed && Boolean(verification.cardNumber.trim()) && verification.parallelConfirmed
+  const confirmed = verification.checklistConfirmed && Boolean(evidence.playerOrPokemon.trim()) && verification.parallelConfirmed
+  const candidates = verification.candidateSets.filter((candidate) => !uniformConflictsWithSet(evidence, candidate.setName, candidate.subsetInsert))
+  const ambiguous = (verification.setConfidence === 'low' || playerMissing) && candidates.length >= 2
   if (conflict) {
+    return {
+      setConfidence: candidates.length === 1 ? 'medium' : 'low',
+      needsBack: playerMissing || candidates.length !== 1,
+      rejected: true,
+      reason: 'The uniform is a pro team, so a college set cannot be right.',
+    }
+  }
+  if (playerMissing) {
     return {
       setConfidence: 'low',
       needsBack: true,
-      rejected: true,
-      reason: 'The uniform is a pro team, so a college set cannot be right. Scan the back for the card number, set, and year.',
-    }
-  }
-  if (missingNumber || !confirmed) {
-    return {
-      setConfidence: confirmed ? 'medium' : verification.setConfidence === 'high' ? 'medium' : verification.setConfidence,
-      needsBack: true,
       rejected: false,
-      reason: missingNumber
-        ? 'The card number is not visible. Scan the back for the card number, set, and year.'
-        : 'The set is not confirmed by a checklist yet. Scan the back for the card number, set, and year.',
+      reason: 'The player could not be identified from the front.',
     }
   }
-  return { setConfidence: 'high', needsBack: false, rejected: false, reason: null }
+  if (!confirmed) {
+    return {
+      setConfidence: verification.setConfidence === 'high' ? 'medium' : verification.setConfidence,
+      needsBack: ambiguous,
+      rejected: false,
+      reason: ambiguous ? 'Several sets or years are still plausible.' : null,
+    }
+  }
+  return { setConfidence: verification.cardNumber.trim() || evidence.cardNumber.trim() ? 'high' : 'medium', needsBack: false, rejected: false, reason: null }
 }
 
 export function applySetDecision(evidence: SetEvidence, verification: SetVerification, imageCount: number) {
@@ -90,11 +98,14 @@ export function applySetDecision(evidence: SetEvidence, verification: SetVerific
   const candidates = verification.candidateSets
     .filter((candidate) => !uniformConflictsWithSet(evidence, candidate.setName, candidate.subsetInsert))
     .slice(0, 3)
+  const fallback = decision.rejected ? candidates[0] : null
   return {
     ...decision,
     needsBack: decision.needsBack && imageCount < 2,
     needsPick: decision.setConfidence !== 'high' && imageCount >= 2,
     candidateSets: candidates,
-    setName: decision.rejected ? '' : verification.setName,
+    setName: fallback?.setName || (decision.rejected ? '' : verification.setName),
+    year: fallback?.year || (decision.rejected ? '' : verification.year),
+    manufacturer: fallback?.manufacturer || verification.manufacturer,
   }
 }
