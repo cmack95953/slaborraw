@@ -12,7 +12,7 @@ public class EbayPagePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise)
     ]
 
-    private var webView: WKWebView?
+    private var hiddenWebView: WKWebView?
     private var pending: CAPPluginCall?
     private var status: Int = 0
     private var generation = 0
@@ -46,7 +46,7 @@ public class EbayPagePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
     }
 
     private func ensureWebView() -> WKWebView {
-        if let existing = webView { return existing }
+        if let existing = hiddenWebView { return existing }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore.default()
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
@@ -56,7 +56,7 @@ public class EbayPagePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
         if let host = self.bridge?.viewController?.view {
             host.insertSubview(view, at: 0)
         }
-        webView = view
+        hiddenWebView = view
         return view
     }
 
@@ -93,7 +93,7 @@ public class EbayPagePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
     }
 
     private func readHtml(_ call: CAPPluginCall, current: Int, timedOut: Bool) {
-        guard let view = webView else {
+        guard let view = hiddenWebView else {
             pending = nil
             call.reject("Web view unavailable")
             return
