@@ -541,12 +541,17 @@ function ScanResult({
         <button type="button" onClick={onSolds} className="mt-1 block whitespace-nowrap text-left text-[11px] leading-4 text-slate-400">{priceSourceLabel(card)} · Recent Solds</button>
       ) : null}
         {needsSetCheck(card) && id?.candidateSets?.length ? (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {id.candidateSets.slice(0, 3).map((candidate) => (
-              <button key={candidate.label} type="button" onClick={() => onPickSet(candidate)} className="rounded-full bg-white/10 px-2 py-1 text-[11px] text-white">
-                {candidate.label}
-              </button>
-            ))}
+          <div className="mt-2 rounded-2xl border border-amber-300/25 bg-amber-300/10 p-2">
+            <p className="text-[11px] font-medium text-amber-100">
+              {id.decisionSteps?.setQuestion || 'Which set is this?'}
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {id.candidateSets.slice(0, 3).map((candidate) => (
+                <button key={candidate.label} type="button" onClick={() => onPickSet(candidate)} className="rounded-full bg-amber-300 px-2.5 py-1 text-[11px] font-semibold text-slate-950">
+                  {candidate.label}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
         {needsSetCheck(card) && card.images.length < 2 ? (

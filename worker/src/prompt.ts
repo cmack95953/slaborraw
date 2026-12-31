@@ -47,38 +47,42 @@ Look carefully for an autograph, relic, patch, and serial stamp. A colored paral
 Pokemon: set isAuto true only for a real signature or a signed/staff-signed card. Do not treat the illustrator credit, copyright line, set logo, or a normal stamp as an autograph. A staff promo stamp is not an autograph unless a signature is also visible.
 variants is a short list of the other official parallels or finishes for this same card number, up to 8. Sports examples: "Orange Refractor /25", "Orange Geometric Refractor /25", "Refractor", "Gold /50". Pokemon examples: "Holo", "Reverse Holo", and other reverse patterns when they exist. Each item is {"label":"Orange Refractor /25","officialParallel":"Orange Refractor","printRun":"/25","subsetInsert":null}. Include the current variant in the list.`
 
-export const EVIDENCE_PROMPT = `Extract only what is visible on the card photos. Do not search the web. Do not guess a set name that is not printed.
+export const EVIDENCE_PROMPT = `Identify this trading card by answering these steps IN ORDER from what is visible on the photo(s). Do not search the web. Do not guess a grade for a raw card.
 
-Return JSON only:
-{
-  "playerOrPokemon": "",
-  "team": "",
-  "uniformLevel": "unknown",
-  "brandText": [],
-  "designNotes": "",
-  "cardNumber": "",
-  "serial": null,
-  "yearText": "",
-  "rcLogo": false,
-  "isAuto": false,
-  "isRelic": false,
-  "relicType": null,
-  "visibleSetText": "",
-  "confidence": "medium",
-  "sportOrCategory": "Other",
-  "language": null,
-  "slabbed": false,
-  "grader": null,
-  "grade": null,
-  "certNumber": null
-}
+STEP 1 — SET:
+- brandText: visible logo or brand words (e.g. ["Topps", "Chrome"], ["Panini", "Prizm"], ["Pokemon"]).
+- visibleSetText: set/product name if printed or clearly recognizable from the card design (e.g. "Topps Chrome Football", "Prizm Basketball", "151"). Leave empty if unsure.
+- yearText: 4-digit product year if printed on the card/copyright or clearly identifiable from the design, otherwise "".
+- sportOrCategory: Baseball, Football, Basketball, Hockey, Soccer, Pokemon, or Other.
+- designNotes: brief description of border/frame/foil cues that distinguish the set/year.
 
-uniformLevel is "pro" for an NFL, MLB, NBA, NHL, or other professional uniform, "college" for a college uniform, otherwise "unknown".
-confidence is high when the player is clearly readable and the brand or design points to one likely set. A missing card number does not by itself make confidence low.
-brandText is visible logo or brand words such as Topps, Bowman, Chrome, Panini, Prizm, Donruss, Select.
-cardNumber is only the number actually visible. Leave it empty if it is hidden or glared.
-A pro uniform is not a college card. Do not infer Bowman University from a professional uniform.
-If a back photo is attached, read the card number, set name, year, and copyright from it.`
+STEP 2 — PLAYER / POKEMON:
+- playerOrPokemon: exact player or Pokemon name printed on the card.
+- team: team name or city if visible (empty for Pokemon).
+- uniformLevel: "pro" for NFL/MLB/NBA/NHL/pro uniform, "college" for college uniform, otherwise "unknown". Never infer a college set from a pro uniform.
+- rcLogo: true if a Rookie Card / RC shield is visible.
+
+STEP 3 — BASE CARD DESIGN OR INSERT/SUBSET:
+- isBaseDesign: true if this uses the standard base card photo and layout, false if it is an insert, subset, or special art card.
+- insertOrSubset: name of the insert/subset if printed or obvious (e.g. "Downtown", "Kaboom", "Future Stars", "Special Illustration Rare"), otherwise null.
+- cardNumber: card number ONLY if actually visible on front or back (e.g. "70", "199/165"). Leave "" if not visible.
+
+STEP 4 — PARALLEL / VARIANT DETAILS:
+- isParallel: true if the card has a parallel finish, color border, refractor/prizm sheen, pattern, or serial numbering (false for plain base).
+- isNumbered: true if a serial stamp like "045/150" or "12/25" is visible.
+- serial: exact visible serial text (e.g. "045/150"), otherwise null.
+- isAuto: true ONLY if a real signature is visible (on-card or sticker). Do not treat copyright or illustrator text on Pokemon cards as an auto.
+- autoType: "on-card", "sticker", or null.
+- isRelic: true if a memorabilia swatch/patch/relic window is visible.
+- relicType: "patch", "relic", "memorabilia", or null.
+- color: dominant parallel color if not plain base/silver (e.g. "Blue", "Gold", "Green", "Red", "Orange", "Purple", "Pink", "Aqua", "Black", "Silver", "Sepia", "Negative"), otherwise null.
+- refractorPattern: surface pattern/finish if visible (e.g. "RayWave", "X-Fractor", "Speckle", "Mojo", "Lava", "Leather", "Geometric", "Pulsar", "Wave", "Prism", "Shimmer", "Refractor", "Holo", "Reverse Holo"), otherwise null.
+
+SLAB (only if graded in a slab):
+- slabbed, grader (PSA/BGS/SGC/CGC/TAG/other or null), grade (e.g. "10" or "9.5" or null), certNumber (or null).
+- language (e.g. "English", "Japanese", or null), confidence ("high", "medium", "low").
+
+If a back photo is attached, read the card number, set name, year, and copyright from it. Return JSON only.`
 
 export const SET_VERIFY_PROMPT = `Verify the card set against live checklist sources. Use web search. Prefer Beckett, Cardboard Connection, TCDB, Topps or Panini checklists, and 130point or eBay sold titles.
 

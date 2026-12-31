@@ -29,13 +29,14 @@ function localChecklist(set: LockedSet): ChecklistCard[] | null {
 export async function loadSetChecklist(
   set: LockedSet,
   env: { SLABORRAW_KV?: KVNamespace; XAI_API_KEY?: string; RESEARCH_MODEL?: string; MODEL?: string },
+  options?: { cacheOnly?: boolean },
 ): Promise<ChecklistCard[]> {
   const local = localChecklist(set)
   if (local?.length) return local
   const key = `checklist:v1:${set.year}|${set.manufacturer}|${set.setName}|${set.sport}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(key) : null
   if (cached) return JSON.parse(cached) as ChecklistCard[]
-  if (!env.XAI_API_KEY) return []
+  if (options?.cacheOnly || !env.XAI_API_KEY) return []
   try {
     const result = await callGrok({
       apiKey: env.XAI_API_KEY,
@@ -92,7 +93,8 @@ export function snapChecklistCard(
   const wantsInsert = Boolean(subsetInsert && !/^base$/i.test(subsetInsert))
   if (number) {
     const byNumber = checklist.find((card) => card.cardNumber.replace(/^#/, '') === number)
-    if (byNumber && (!name || playerMatches(byNumber, name))) return byNumber
+    if (byNumber && !name) return byNumber
+    if (byNumber && name && playerMatches(byNumber, name)) return byNumber
   }
   if (!name) return null
   const matches = checklist.filter((card) => playerMatches(card, name))
