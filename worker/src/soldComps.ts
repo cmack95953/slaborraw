@@ -54,14 +54,6 @@ const NO_SALES: SoldComp = {
   estimationMethod: 'No sales found',
 }
 
-const BROWSER_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache',
-  'Upgrade-Insecure-Requests': '1',
-}
-
 export function soldQuery(card: SoldCard, grade?: 'raw' | 'psa9' | 'psa10'): string {
   const base = cardQuery(card)
   if (grade === 'psa10') return `${base} PSA 10`.trim()
@@ -155,13 +147,35 @@ export function parseEbaySoldHtml(html: string): SoldSale[] {
     const title = decode(block.match(/s-(?:item|card)__title[^>]*>([\s\S]*?)<\/(?:div|span|h3)>/i)?.[1] || '')
     if (!title || /^shop on ebay$/i.test(title)) continue
     const price = parsePrice(decode(block.match(/s-(?:item|card)__price[^>]*>([\s\S]*?)<\/span>/i)?.[1] || ''))
-    const href = block.match(/href="(https:\/\/www\.ebay\.com\/itm\/[^"?]+)/i)?.[1] || ''
+    const href = block.match(/href="(https:\/\/www\.ebay\.com\/itm\/\d+[^"]*)"/i)?.[1]?.split('?')[0] || ''
     const soldAt = decode(block.match(/Sold\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})/i)?.[1] || '') || null
     const imageUrl = block.match(/<img[^>]+src="(https:[^"]+)"/i)?.[1] || null
     if (!price || !href) continue
     sales.push({ title, price, soldAt, url: href, platform: 'eBay', imageUrl })
   }
   return sales
+}
+
+export function ebayPageBlocked(status: number, html: string): boolean {
+  if (status !== 200 || html.length < 2000) return true
+  return /pardon our interruption|captcha|bot challenge|error page \| ebay|splashui\/challenge/i.test(html)
+}
+
+export function listingUrlAllowed(url: string, platform: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+  const host = parsed.hostname.toLowerCase()
+  const ebay = host === 'ebay.com' || host.endsWith('.ebay.com') || /^ebay$/i.test(platform)
+  if (ebay) return (host === 'ebay.com' || host === 'www.ebay.com') && /^\/itm\/\d+/.test(parsed.pathname)
+  if (/130point/i.test(platform) || host === '130point.com' || host.endsWith('.130point.com')) {
+    return host === '130point.com' || host.endsWith('.130point.com')
+  }
+  return host.includes('.') && parsed.pathname.length > 0
 }
 
 async function ebayToken(env: EbaySoldEnv): Promise<string | null> {
@@ -204,18 +218,6 @@ async function insightsSales(query: string, env: EbaySoldEnv): Promise<SoldSale[
     })
   } catch {
     return null
-  }
-}
-
-async function ebayPageSales(query: string): Promise<{ sales: SoldSale[]; blocked: boolean }> {
-  try {
-    const response = await fetch(ebaySoldSearchUrl(query), { headers: BROWSER_HEADERS })
-    if (!response.ok) return { sales: [], blocked: true }
-    const html = await response.text()
-    if (/error page \| ebay/i.test(html) || html.length < 2000) return { sales: [], blocked: true }
-    return { sales: parseEbaySoldHtml(html), blocked: false }
-  } catch {
-    return { sales: [], blocked: true }
   }
 }
 
@@ -265,7 +267,7 @@ async function xaiListingSales(query: string, env: EbaySoldEnv): Promise<SoldSal
 function qualify(sales: SoldSale[], card: SoldCard, grade: 'raw' | 'psa9' | 'psa10'): SoldSale[] {
   const seen = new Set<string>()
   return sales.filter((sale) => {
-    if (!saleMatchesCard(sale.title, card, grade)) return false
+    if (!listingUrlAllowed(sale.url, sale.platform) || !saleMatchesCard(sale.title, card, grade)) return false
     const key = sale.url || `${sale.title}|${sale.price}|${sale.soldAt}`
     if (seen.has(key)) return false
     seen.add(key)
@@ -288,7 +290,7 @@ export async function lookupSoldSales(
   env: EbaySoldEnv,
 ): Promise<{ sales: SoldSale[]; source: SoldSource }> {
   const query = soldQuery(card, grade)
-  const cacheKey = `sold:v2:${grade}:${query}`.toLowerCase()
+  const cacheKey = `sold:v3:${grade}:${query}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as { sales: SoldSale[]; source: SoldSource }
@@ -303,21 +305,11 @@ export async function lookupSoldSales(
     return found
   }
 
-  const page = await ebayPageSales(query)
-  const pageMatches = qualify(page.sales, card, grade)
-  if (pageMatches.length) {
-    const found = { sales: pageMatches, source: 'ebay-sold-page' as const }
+  const listed = qualify(await xaiListingSales(query, env), card, grade)
+  if (listed.length) {
+    const found = { sales: listed, source: 'xai-listings' as const }
     if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 6 })
     return found
-  }
-
-  if (page.sales.length === 0 || page.blocked) {
-    const listed = qualify(await xaiListingSales(query, env), card, grade)
-    if (listed.length) {
-      const found = { sales: listed, source: 'xai-listings' as const }
-      if (env.SLABORRAW_KV) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 6 })
-      return found
-    }
   }
 
   return { sales: [], source: 'none' }

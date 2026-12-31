@@ -80,7 +80,7 @@ export function priceSourceLabel(card: QueueCard): string {
   const comp = soldComp(card)
   if (!comp || comp.average == null || comp.saleCount < 1) return 'No sales found'
   const avg = comp.average.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
-  return `eBay sold · ${comp.saleCount} sale${comp.saleCount === 1 ? '' : 's'} · avg ${avg}`
+  return `${card.priceSource || 'eBay sold'} · ${comp.saleCount} sale${comp.saleCount === 1 ? '' : 's'} · avg ${avg}`
 }
 
 export function cardsWithoutSales(cards: QueueCard[]): number {

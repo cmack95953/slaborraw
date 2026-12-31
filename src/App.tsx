@@ -16,6 +16,7 @@ import { ANALYZE_CONCURRENCY, REFRESH_CONCURRENCY } from './config'
 import { analyzeCard, ebayConnectUrl, ebayStatus, fetchRecentSales, fetchSetParallels, isDemoQuery, lookupCardImage, NeedsBackError, NeedsPickError, pregradeCard, repriceCard, suggestChecklistCard, verifyPasscode, type CertLookup, type RecentSale, type SearchCard } from './lib/api'
 import { analysisFromManualLookup, identificationFromManualLookup, manualLookupQuery, type ManualLookupFields } from './lib/manualLookup'
 import { DEMO_ANALYSES } from './lib/demoData'
+import { isNativeApp } from './lib/native'
 import { EbayListSheet } from './components/EbayListSheet'
 import type { SetCandidate } from './types'
 import { friendlyScanError } from './lib/friendlyError'
@@ -265,8 +266,20 @@ export default function App() {
             },
           }
         : analysis
-      const identified = { ...confirmed, identification: correctCardYear(confirmed.identification) }
-      const finished = { ...card, images: card.images, stockImage: card.images.length ? false : card.stockImage, status: 'done' as const, analysis: identified, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: identified.identification.playerOrPokemon, previewIdentification: identified.identification, pricePending: false }
+      let identified = { ...confirmed, identification: correctCardYear(confirmed.identification) }
+      let soldSales = undefined as QueueCard['soldSales']
+      let priceSource = undefined as string | undefined
+      if (isNativeApp()) {
+        try {
+          const comps = await repriceCard(code, identified.identification)
+          identified = { ...identified, comps }
+          soldSales = comps.sales
+          priceSource = comps.source
+        } catch {
+          // Keep the Worker comps if the phone lookup fails.
+        }
+      }
+      const finished = { ...card, images: card.images, stockImage: card.images.length ? false : card.stockImage, status: 'done' as const, analysis: identified, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: identified.identification.playerOrPokemon, previewIdentification: identified.identification, pricePending: false, soldSales, priceSource, heldPrice: identified.comps.raw.saleCount > 0 ? identified.comps.raw.average : null }
       patch(card.id, finished)
       if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
     } catch (error) {
@@ -778,6 +791,7 @@ export default function App() {
         },
         previewComps: comps,
         soldSales: comps.sales ?? [],
+        priceSource: comps.source,
         heldPrice: comps.raw.saleCount > 0 ? comps.raw.average : null,
         priceUpdatedAt: Date.now(),
         status: 'done' as const,
@@ -836,6 +850,7 @@ export default function App() {
         stageLabel: null,
         previewComps: comps,
         soldSales: comps.sales ?? [],
+        priceSource: comps.source,
         heldPrice: comps.raw.saleCount > 0 ? comps.raw.average : null,
         pricePending: false,
         priceUpdatedAt: Date.now(),

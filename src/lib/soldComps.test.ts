@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { correctCardYear } from '../../worker/src/cardYear'
-import { compFromSales, parseEbaySoldHtml, saleMatchesCard, soldQuery } from '../../worker/src/soldComps'
+import { compFromSales, listingUrlAllowed, parseEbaySoldHtml, saleMatchesCard, soldQuery } from '../../worker/src/soldComps'
 
 const card = {
   year: '2026',
@@ -55,6 +55,13 @@ describe('sold comps', () => {
     expect(query).toContain('2026')
     expect(query).toContain('Blue RayWave')
     expect(query).toContain('/150')
+  })
+
+  it('keeps eBay comps only for item URLs and 130point comps only on that domain', () => {
+    expect(listingUrlAllowed('https://www.ebay.com/itm/123456789012', 'eBay')).toBe(true)
+    expect(listingUrlAllowed('https://www.ebay.com/sch/i.html?_nkw=mason', 'eBay')).toBe(false)
+    expect(listingUrlAllowed('https://130point.com/sales/item/1', '130point')).toBe(true)
+    expect(listingUrlAllowed('https://example.com/sale', '130point')).toBe(false)
   })
 
   it('corrects Mason Graham #70 Topps Chrome Football to 2026', () => {
