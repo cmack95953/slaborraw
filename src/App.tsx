@@ -34,6 +34,7 @@ import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings }
 import type { CardAnalysis, CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 import { catalogParallels, genericParallels } from '../worker/src/parallelCatalog'
 import { correctCardYear } from '../worker/src/cardYear'
+import { readCueMappings, readSessionSets, rememberCueMapping, rememberSessionSet } from './lib/sessionMemory'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
 const PriceSheet = lazy(() => import('./components/PriceSheet').then((mod) => ({ default: mod.PriceSheet })))
@@ -73,6 +74,7 @@ export default function App() {
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [slabMode, setSlabMode] = useState(false)
   const [fastMode, setFastMode] = useState(true)
+  const [backScanMode, setBackScanMode] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [searchTarget, setSearchTarget] = useState<string | 'new' | null>(null)
   const [variantId, setVariantId] = useState<string | null>(null)
@@ -251,6 +253,9 @@ export default function App() {
           textOnly: card.textOnly || undefined,
           cacheKey: lockedSet ? `${cacheKey}|lock:${lockedSet.label}` : cacheKey,
           lockedSet: lockedSet ?? undefined,
+          sessionSets: readSessionSets(),
+          cueMappings: readCueMappings(),
+          backScan: card.textOverride.startsWith('Back scan:'),
         },
         {
           onStage: (stage, label) => patch(card.id, { stage, stageLabel: label }),
@@ -290,6 +295,7 @@ export default function App() {
       }
       const finished = { ...card, images: card.images, stockImage: card.images.length ? false : card.stockImage, status: 'done' as const, analysis: identified, error: null, stage: null, stageLabel: null, awaitingBack: false, previewName: identified.identification.playerOrPokemon, previewIdentification: identified.identification, pricePending: false, soldSales, priceSource, heldPrice: identified.comps.raw.saleCount > 0 ? identified.comps.raw.average : null }
       patch(card.id, finished)
+      if (identified.identification.setConfidence === 'high' || identified.identification.manualVerified) rememberSessionSet(identified.identification)
       if (analysis.identification.slabbed || slabMode) void rememberHistory(finished)
     } catch (error) {
       if (error instanceof NeedsPickError) {
@@ -368,7 +374,7 @@ export default function App() {
         continue
       }
 
-      const card = newCard(url, frontBack)
+      const card = { ...newCard(url, frontBack), textOverride: backScanMode ? 'Back scan: read card number, set, year, and copyright.' : '' }
       setQueue((current) => [card, ...current])
       setAddBackId(card.id)
       flash(frontBack ? 'Front captured — snap the back' : 'Front captured')
@@ -601,6 +607,8 @@ export default function App() {
       needsBack: false,
       verificationSources: ['manual'],
     }
+    rememberSessionSet(nextId)
+    rememberCueMapping([identification.manufacturer, identification.setName, identification.sportOrCategory, identification.team].filter(Boolean).join(' '), nextId)
     patch(id, {
       previewIdentification: nextId,
       previewName: nextId.playerOrPokemon,
@@ -735,6 +743,8 @@ export default function App() {
       needsBack: false,
       verificationSources: ['manual'],
     }
+    rememberSessionSet(nextId)
+    rememberCueMapping([identification.manufacturer, identification.setName, identification.sportOrCategory, identification.team].filter(Boolean).join(' '), nextId)
     await repriceIdentity(id, correctCardYear(nextId), current)
     if (passcode && !demoMode) {
       const parallels = await fetchSetParallels(passcode, {
@@ -764,6 +774,7 @@ export default function App() {
       isAuto,
     }
     setVariantId(null)
+    rememberCueMapping([identification.manufacturer, identification.setName, identification.officialParallel, identification.sportOrCategory].filter(Boolean).join(' '), nextId)
     await repriceIdentity(id, correctCardYear(nextId), current)
   }
 
@@ -1087,6 +1098,8 @@ export default function App() {
           fastMode={fastMode}
           onSlabMode={setSlabMode}
           onFastMode={setFastMode}
+          backScanMode={backScanMode}
+          onBackScanMode={setBackScanMode}
           onCapture={(frame) => void handleFiles([frame])}
           onFallback={() => fileRef.current?.click()}
           onClose={() => setTab('home')}
@@ -1095,7 +1108,7 @@ export default function App() {
           onEdit={(id) => setSearchTarget(id)}
           onRemove={removeQueueCard}
           onRetry={retryCard}
-          backMode={scanCards.some((card) => card.awaitingBack)}
+          backMode={backScanMode || scanCards.some((card) => card.awaitingBack)}
           onPickSet={(id, candidate) => void pickCandidate(id, candidate)}
           onConfirmBack={(id) => {
             patch(id, { awaitingBack: true, error: 'Scan the back to confirm this match.', stageLabel: 'Scan back to confirm' })
