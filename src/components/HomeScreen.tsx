@@ -26,6 +26,7 @@ export function HomeScreen({
   const [results, setResults] = useState<SearchCard[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [certMissing, setCertMissing] = useState(false)
 
   useEffect(() => {
     if (mode !== 'card' || demoMode || !passcode || query.trim().length < 2) {
@@ -35,6 +36,14 @@ export function HomeScreen({
     const handle = window.setTimeout(() => {
       void suggestSets(passcode, { q: query }).then(setSets).catch(() => setSets([]))
     }, 150)
+    return () => window.clearTimeout(handle)
+  }, [mode, demoMode, passcode, query])
+
+  useEffect(() => {
+    if (mode !== 'card' || demoMode || !passcode || query.trim().length < 3) return
+    const handle = window.setTimeout(() => {
+      void searchCards(passcode, query.trim()).then(setResults).catch(() => undefined)
+    }, 350)
     return () => window.clearTimeout(handle)
   }, [mode, demoMode, passcode, query])
 
@@ -59,6 +68,7 @@ export function HomeScreen({
 
   async function runCert() {
     const value = cert.trim()
+    setCertMissing(false)
     if (!value) {
       setError('Enter a cert number.')
       return
@@ -77,12 +87,14 @@ export function HomeScreen({
       }
       const found = await lookupCert(passcode, value, picked)
       if (!found.found) {
+        setCertMissing(true)
         setError('Cert not found')
         return
       }
       onOpenCert(found)
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Cert not found')
+    } catch {
+      setCertMissing(true)
+      setError('Cert not found')
     } finally {
       setBusy(false)
     }
@@ -94,9 +106,9 @@ export function HomeScreen({
       <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">SlabOrRaw</h1>
       <p className="mt-2 text-sm text-slate-400">Search a card, look up a cert, or scan a stack.</p>
 
-      <div className="mt-5 flex gap-2">
-        <button type="button" onClick={() => setMode('card')} className={`h-9 rounded-full px-3 text-xs font-semibold ${mode === 'card' ? 'bg-teal-300 text-slate-950' : 'bg-white/10 text-white'}`}>Card</button>
-        <button type="button" onClick={() => setMode('cert')} className={`h-9 rounded-full px-3 text-xs font-semibold ${mode === 'cert' ? 'bg-teal-300 text-slate-950' : 'bg-white/10 text-white'}`}>Cert #</button>
+      <div className="mt-5 flex items-center gap-2">
+        <button type="button" onClick={() => { setMode('card'); setError(null); setCertMissing(false) }} className={`h-9 rounded-full px-3 text-xs font-semibold ${mode === 'card' ? 'bg-teal-300 text-slate-950' : 'bg-white/10 text-white'}`}>Card</button>
+        <button type="button" onClick={() => { setMode('cert'); setError(null); setCertMissing(false) }} className={`h-9 rounded-full px-3 text-xs font-semibold ${mode === 'cert' ? 'bg-teal-300 text-slate-950' : 'bg-white/10 text-white'}`}>Cert #</button>
       </div>
 
       {mode === 'card' ? (
@@ -130,6 +142,7 @@ export function HomeScreen({
             value={cert}
             onChange={(event) => {
               setCert(event.target.value)
+              setCertMissing(false)
               const detected = detectGraderLabel(event.target.value)
               if (detected) setGrader(detected)
             }}
@@ -155,7 +168,12 @@ export function HomeScreen({
         Scan cards
       </button>
 
-      {error ? <p className="mt-4 rounded-2xl bg-rose-500/15 px-3 py-2 text-sm text-rose-100">{error}</p> : null}
+      {certMissing ? (
+        <div className="mt-4 rounded-2xl border border-rose-400/20 bg-rose-500/10 px-4 py-5 text-center">
+          <p className="text-base font-semibold text-rose-100">Cert not found</p>
+          <p className="mt-1 text-sm text-rose-100/80">Check the number and grader, then try again.</p>
+        </div>
+      ) : error ? <p className="mt-4 rounded-2xl bg-rose-500/15 px-3 py-2 text-sm text-rose-100">{error}</p> : null}
 
       <div className="mt-4 space-y-2">
         {results.map((card) => (
@@ -164,8 +182,9 @@ export function HomeScreen({
               {card.imageUrl ? <img src={card.imageUrl} alt="" className="h-full w-full object-cover" /> : null}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-white">{card.title}</p>
-              <p className="text-xs text-slate-400">{card.price != null ? `$${card.price.toFixed(2)}` : 'Open for prices'}</p>
+              <p className="truncate text-sm font-semibold text-white">{card.player || card.title}</p>
+              <p className="truncate text-xs text-slate-400">{[card.year, card.setName, card.cardNumber ? `#${card.cardNumber}` : ''].filter(Boolean).join(' ') || card.title}</p>
+              <p className="text-xs text-slate-500">{card.price != null ? `$${card.price.toFixed(2)}` : 'Open for prices'}</p>
             </div>
           </button>
         ))}

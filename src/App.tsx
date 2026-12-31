@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { Download, Home, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
 import { HomeScreen } from './components/HomeScreen'
 import { CardLookupPage } from './components/CardLookupPage'
+import { SettingsPanel } from './components/SettingsPanel'
 import { CardTile } from './components/CardTile'
 import { CollectionPanel } from './components/CollectionPanel'
 import { ManualSearch } from './components/ManualSearch'
@@ -33,7 +34,6 @@ import { clearPasscode, loadPasscode, loadSettings, savePasscode, saveSettings }
 import type { CardAnalysis, CardIdentification, CardVariant, QueueCard, RawCondition, RoiSettings } from './types'
 
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((mod) => ({ default: mod.DetailSheet })))
-const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((mod) => ({ default: mod.SettingsSheet })))
 const PriceSheet = lazy(() => import('./components/PriceSheet').then((mod) => ({ default: mod.PriceSheet })))
 const VariantPicker = lazy(() => import('./components/VariantPicker').then((mod) => ({ default: mod.VariantPicker })))
 
@@ -47,7 +47,7 @@ export default function App() {
   const [settings, setSettings] = useState<RoiSettings>(() => loadSettings())
   const [queue, setQueue] = useState<QueueCard[]>([])
   const [history, setHistory] = useState<QueueCard[]>([])
-  const [tab, setTab] = useState<'home' | 'snap' | 'queue' | 'collection'>('home')
+  const [tab, setTab] = useState<'home' | 'snap' | 'queue' | 'collection' | 'settings'>('home')
   const [lookup, setLookup] = useState<null | {
     identification: CardIdentification
     imageUrl: string | null
@@ -61,7 +61,6 @@ export default function App() {
   const [priceTarget, setPriceTarget] = useState<{ cardId: string; grade: SaleGrade } | null>(null)
   const [ready, setReady] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [tableView, setTableView] = useState(false)
   const frontBack = false
   const [toast, setToast] = useState<string | null>(null)
@@ -152,11 +151,11 @@ export default function App() {
   }, [unlocked, demoMode, passcode])
 
   useEffect(() => {
-    if (!settingsOpen || !passcode || demoMode) return
+    if (tab !== 'settings' || !passcode || demoMode) return
     void ebayStatus(passcode, syncKey).then((status) => {
       setEbayLabel(status.connected ? `Connected · ${status.env}` : status.configured ? `Not connected · ${status.env}` : 'eBay keys are not configured')
     }).catch(() => setEbayLabel('eBay status unavailable'))
-  }, [settingsOpen, passcode, demoMode, syncKey])
+  }, [tab, passcode, demoMode, syncKey])
 
   useEffect(() => {
     if (!ready || !unlocked || demoMode || !passcode) return
@@ -863,6 +862,9 @@ export default function App() {
           player: identification.playerOrPokemon,
           number: identification.cardNumber,
           variant: identification.officialParallel || undefined,
+          grade: identification.slabbed && identification.grader && identification.grade
+            ? `${identification.grader} ${identification.grade}`
+            : undefined,
         }),
         imageUrl ? Promise.resolve({ imageUrl, source: 'search' }) : lookupCardImage(passcode, {
           year: identification.year,
@@ -913,7 +915,7 @@ export default function App() {
       return
     }
     const analysis = analysisFromManualLookup(lookup.identification, lookup.comps)
-    const card = {
+    const draft = {
       ...newCard('', false),
       images: lookup.imageUrl ? [lookup.imageUrl] : [],
       stockImage: lookup.stockImage,
@@ -921,9 +923,18 @@ export default function App() {
       analysis,
       previewName: lookup.identification.playerOrPokemon,
       previewIdentification: lookup.identification,
-      holdingKind: lookup.identification.slabbed ? 'other' as const : 'raw' as const,
-      holdingLabel: lookup.identification.slabbed ? `${lookup.identification.grader} ${lookup.identification.grade ?? ''}`.trim() : '',
       addedToCollection: true,
+    }
+    const holding = holdingFromIdentification(draft)
+    const heldPrice = holding.holdingKind === 'psa10'
+      ? lookup.comps.psa10.average
+      : holding.holdingKind === 'psa9'
+        ? lookup.comps.psa9.average
+        : lookup.comps.raw.average
+    const card = {
+      ...draft,
+      ...holding,
+      heldPrice,
     }
     await rememberHistory(card)
     flash('Added to collection')
@@ -1024,12 +1035,9 @@ export default function App() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-400">SlabOrRaw</p>
-            <h1 className="text-xl font-semibold tracking-tight text-white">SlabOrRaw</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-white">{tab === 'settings' ? 'Settings' : 'SlabOrRaw'}</h1>
           </div>
-          <button type="button" onClick={() => setSettingsOpen(true)} className="flex h-11 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 text-sm text-white">
-            <Settings2 size={16} />
-            ${settings.gradingFee}
-          </button>
+          <p className="text-sm text-slate-300">${settings.gradingFee} fee</p>
         </div>
       </header>
       ) : null}
@@ -1054,6 +1062,20 @@ export default function App() {
               void navigator.clipboard.writeText(psaExportLines(history).join('\n'))
               downloadText('slaborraw-collection.csv', queueToCsv(history, settings), 'text/csv')
               flash('Collection exported')
+            }}
+          />
+        ) : null}
+
+        {tab === 'settings' ? (
+          <SettingsPanel
+            settings={settings}
+            syncKey={syncKey}
+            ebayLabel={ebayLabel}
+            onConnectEbay={() => void connectEbay()}
+            onChange={setSettings}
+            onSyncKey={(key) => {
+              saveSyncKey(key)
+              setSyncKey(key)
             }}
           />
         ) : null}
@@ -1101,7 +1123,7 @@ export default function App() {
           <TabButton active={tab === 'home'} label="Home" icon={<Home size={16} />} onClick={() => { setLookup(null); setTab('home') }} />
           <TabButton active={false} label="Scan" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
           <TabButton active={tab === 'collection'} label="Collection" icon={<Library size={16} />} onClick={() => setTab('collection')} />
-          <TabButton active={false} label="Settings" icon={<Settings2 size={16} />} onClick={() => setSettingsOpen(true)} />
+          <TabButton active={tab === 'settings'} label="Settings" icon={<Settings2 size={16} />} onClick={() => setTab('settings')} />
         </div>
       </nav>
       ) : null}
@@ -1166,19 +1188,6 @@ export default function App() {
           onPublished={(listingId) => {
             setEbayCardId(null)
             flash(listingId ? `Listed on eBay ${listingId}` : 'Listed on eBay')
-          }}
-        />
-        <SettingsSheet
-          open={settingsOpen}
-          settings={settings}
-          syncKey={syncKey}
-          ebayLabel={ebayLabel}
-          onConnectEbay={() => void connectEbay()}
-          onClose={() => setSettingsOpen(false)}
-          onChange={setSettings}
-          onSyncKey={(key) => {
-            saveSyncKey(key)
-            setSyncKey(key)
           }}
         />
       </Suspense>
@@ -1274,7 +1283,11 @@ async function persist(queue: QueueCard[]) {
     const imageIds: string[] = []
     for (const [index, src] of card.images.entries()) {
       const id = `${card.id}-${index}`
-      if (src.startsWith('blob:')) {
+      if (src.startsWith('http://') || src.startsWith('https://')) {
+        imageIds.push(src)
+        continue
+      }
+      if (src.startsWith('blob:') || src.startsWith('data:')) {
         const blob = await (await fetch(src)).blob()
         await saveImage(id, blob)
       }
@@ -1293,6 +1306,10 @@ async function restoreQueue(): Promise<QueueCard[]> {
     for (const item of stored) {
       const images: string[] = []
       for (const id of item.imageIds) {
+        if (id.startsWith('http://') || id.startsWith('https://')) {
+          images.push(id)
+          continue
+        }
         const blob = await loadImage(id)
         if (blob) images.push(URL.createObjectURL(blob))
       }

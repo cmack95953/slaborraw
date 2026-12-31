@@ -43,6 +43,16 @@ html.native-shell #root {
   -webkit-overflow-scrolling: touch;
 }
 
+html.native-shell.scanner-active,
+html.native-shell.scanner-active body,
+html.native-shell.scanner-active #root {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
 body {
   margin: 0;
   background: #0f172a;

@@ -16,6 +16,10 @@ Until the Worker is deployed, open [https://cmack95953.github.io/slaborraw/?demo
 
 The Worker never uses static price knowledge. Every analysis asks Grok to search live sources (eBay sold listings, 130point, PriceCharting, PSA Auction Prices, and current checklists).
 
+The app opens on **Home**. Search any card, look up a cert number, or tap **Scan cards**. The camera starts only on the Scan tab. Bottom navigation is Home, Scan, Collection, and Settings.
+
+Cert lookup uses the PSA public API when `PSA_API_TOKEN` is set. A PSA token is optional: without it, the Worker reads the public cert page and can fall back to xAI web search. CGC, BGS/Beckett, SGC, and TAG use their public verification pages, then the same search fallback. Missing certs show **Cert not found**.
+
 ## Local development
 
 ```bash
@@ -70,6 +74,7 @@ cd worker
 npm install
 npx wrangler secret put XAI_API_KEY
 npx wrangler secret put APP_PASSCODE
+npx wrangler secret put PSA_API_TOKEN
 npx wrangler deploy
 ```
 
@@ -87,6 +92,8 @@ The Worker first identifies the card with a vision call and no web search, then 
 Prices refresh only when you tap **Refresh prices** in Collection or **Refresh price** on a card. There is no cron. Each refresh looks up the held grade only, runs at concurrency 3, and stops at 300 refreshes per day. Refreshing more than 25 cards asks for confirmation and shows an estimate of about $0.015 per card.
 
 After pulling Worker changes, redeploy the Worker.
+
+`PSA_API_TOKEN` is optional. Generate it at [psacard.com/publicapi](https://www.psacard.com/publicapi) and store it with `npx wrangler secret put PSA_API_TOKEN`. PSA lookups work without the token, but the official API is more reliable. eBay listing images for manual adds use the existing `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` application keys.
 
 ## History sync
 

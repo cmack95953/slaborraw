@@ -129,7 +129,7 @@ export async function searchCards(passcode: string, q: string): Promise<SearchCa
 
 export async function fetchRecentSales(
   passcode: string,
-  query: { year?: string; set?: string; player?: string; number?: string; variant?: string },
+  query: { year?: string; set?: string; player?: string; number?: string; variant?: string; grade?: string },
 ): Promise<RecentSale[]> {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) if (value) params.set(key, value)
