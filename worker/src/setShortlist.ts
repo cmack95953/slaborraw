@@ -112,16 +112,18 @@ export async function matchShortlist(
   sets: LockedSet[],
   env: { SLABORRAW_KV?: KVNamespace; XAI_API_KEY?: string; RESEARCH_MODEL?: string; MODEL?: string },
 ): Promise<ShortlistMatch[]> {
-  const matches: ShortlistMatch[] = []
+  const exact: ShortlistMatch[] = []
+  const corrected: ShortlistMatch[] = []
+  const number = (evidence.cardNumber ?? '').replace(/^#/, '').trim()
   for (const set of sets) {
     const checklist = await loadSetChecklist(set, env)
     if (!checklist.length) continue
     const snapped = snapChecklistCard(checklist, evidence.playerOrPokemon, evidence.cardNumber ?? '')
     if (!snapped) continue
-    if (evidence.cardNumber && snapped.cardNumber.replace(/^#/, '') !== evidence.cardNumber.replace(/^#/, '')) continue
-    matches.push({ set, card: snapped })
+    if (!number || snapped.cardNumber.replace(/^#/, '') === number) exact.push({ set, card: snapped })
+    else corrected.push({ set, card: snapped })
   }
-  return matches
+  return exact.length ? exact : corrected
 }
 
 export function candidateFromMatch(match: ShortlistMatch): NonNullable<CardAnalysis['identification']['candidateSets']>[number] {

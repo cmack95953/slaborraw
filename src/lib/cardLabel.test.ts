@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { identifyNeedsBack, needsSetCheck, scanHeader } from './cardLabel'
+import { fullSetName, identifyNeedsBack, needsSetCheck, scanHeader } from './cardLabel'
 
 describe('card labels', () => {
   it('never renders null or error as a set name', () => {
     expect(scanHeader({ cardNumber: 'null', setName: 'null', officialParallel: null })).toBe('Card details pending · Base')
     expect(scanHeader({ cardNumber: '100', setName: 'Chrome', officialParallel: 'Blue Refractor' })).toBe('#100 · Blue Refractor')
+    expect(fullSetName({ year: '2026', manufacturer: 'Topps', setName: 'Topps Chrome Football', sportOrCategory: 'Football' })).toBe('2026 Topps Chrome Football')
   })
 
   it('does not require the back just because the number, set, or year is hidden', () => {

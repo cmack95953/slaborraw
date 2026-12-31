@@ -1,4 +1,5 @@
 import { cardQuery } from './prompt'
+import { hobbyParallel, normalizePrintRun, parallelKey } from './parallelAlias'
 import { callGrok, extractJson } from './xai'
 
 export interface SoldSale {
@@ -55,7 +56,11 @@ const NO_SALES: SoldComp = {
 }
 
 export function soldQuery(card: SoldCard, grade?: 'raw' | 'psa9' | 'psa10'): string {
-  const base = cardQuery(card)
+  const base = cardQuery({
+    ...card,
+    officialParallel: hobbyParallel(card.officialParallel) ?? card.officialParallel,
+    printRun: normalizePrintRun(card.printRun) ?? card.printRun,
+  })
   if (grade === 'psa10') return `${base} PSA 10`.trim()
   if (grade === 'psa9') return `${base} PSA 9`.trim()
   return base
@@ -80,28 +85,36 @@ function normalizeTitle(value: string): string {
 }
 
 function hasPrintRun(title: string, printRun: string | null | undefined): boolean {
-  if (!printRun) return true
-  const denom = printRun.replace(/^\//, '').toLowerCase()
-  if (!denom) return true
+  const normalized = normalizePrintRun(printRun)
+  if (!normalized) return true
+  const denom = normalized.replace(/^\//, '').toLowerCase()
   const hay = title.toLowerCase()
-  return hay.includes(`/${denom}`) || new RegExp(`(?:^|[^0-9])${denom}(?:[^0-9]|$)`).test(hay)
+  return hay.includes(`/${denom}`) || hay.includes(`#/${denom}`) || new RegExp(`(?:^|[^0-9])${denom}(?:[^0-9]|$)`).test(hay)
 }
 
 function parallelMatches(title: string, parallel: string | null | undefined): boolean {
-  const hay = normalizeTitle(title)
-  if (!parallel || /^base$/i.test(parallel)) {
+  const wanted = parallelKey(parallel)
+  if (!wanted) {
+    const hay = normalizeTitle(title)
     return !/\b(ref|raywave|prizm|x fractor|xfractor|superfractor|gold|orange|red|blue|green|purple|aqua|pink|wave|pulsar|geometric|lava|leather)\b/i.test(hay)
   }
-  const needed = tokens(parallel)
-  return needed.every((token) => hay.includes(token))
+  const titleKey = parallelKey(title)
+  return wanted.split(' ').every((token) => titleKey.includes(token) || normalizeTitle(title).includes(token))
 }
 
-function cardNumberMatches(title: string, cardNumber: string | null | undefined): boolean {
-  const number = (cardNumber ?? '').replace(/^#/, '').trim().toLowerCase()
-  if (!number) return true
+function explicitCardNumbers(title: string): string[] {
+  return [...title.matchAll(/#\s*([a-z0-9-]+)/gi)].map((match) => match[1]!.toLowerCase())
+}
+
+function brandMatches(title: string, card: SoldCard): boolean {
   const hay = title.toLowerCase()
-  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?:#\\s*${escaped}\\b|(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$))`).test(hay)
+  const brand = `${card.manufacturer ?? ''} ${card.setName ?? ''}`.toLowerCase()
+  if (brand.includes('topps') && !/\btopps\b/.test(hay)) return false
+  if (brand.includes('chrome') && !/\bchrome\b/.test(hay)) return false
+  if (brand.includes('panini') && !/\bpanini\b/.test(hay)) return false
+  if (brand.includes('bowman') && !/\bbowman\b/.test(hay)) return false
+  if (brand.includes('prizm') && !/\bprizm\b/.test(hay)) return false
+  return true
 }
 
 export function saleRejectReason(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): string | null {
@@ -109,15 +122,13 @@ export function saleRejectReason(title: string, card: SoldCard, grade: 'raw' | '
   if (/\b(lot|reprint|reprints|custom|digital|break)\b/i.test(hay)) return 'lot or reprint'
   const player = tokens(card.playerOrPokemon ?? '')
   if (player.length && !player.every((part) => hay.includes(part))) return 'player'
-  const numberOk = cardNumberMatches(title, card.cardNumber)
-  const parallelOk = parallelMatches(title, card.officialParallel)
-  const yearOk = !card.year || !/\b(?:19|20)\d{2}\b/.test(title) || title.includes(card.year)
-  const titleHasNumber = /#\s*\d+|\b\d{1,4}\b/.test(title.replace(/\b(?:19|20)\d{2}\b/g, ' '))
-  if (!numberOk && titleHasNumber) return 'card number'
-  if (!numberOk && !(parallelOk && yearOk && player.length)) return 'card number'
-  if (card.year && /\b(?:19|20)\d{2}\b/.test(title) && !title.includes(card.year) && !numberOk) return 'year'
-  if (card.printRun && numberOk && !hasPrintRun(title, card.printRun) && !parallelOk) return 'print run'
-  if (!parallelOk) return 'parallel'
+  if (card.year && !title.includes(card.year)) return 'year'
+  if (!brandMatches(title, card)) return 'set'
+  const explicit = explicitCardNumbers(title)
+  const number = (card.cardNumber ?? '').replace(/^#/, '').trim().toLowerCase()
+  if (number && explicit.length && !explicit.includes(number)) return 'card number'
+  if (!parallelMatches(title, card.officialParallel)) return 'parallel'
+  if (normalizePrintRun(card.printRun) && !hasPrintRun(title, card.printRun)) return 'print run'
   const graded = /\b(psa|bgs|sgc|cgc|tag)\s*\d/i.test(title)
   if (grade === 'raw' && graded) return 'graded'
   if (grade === 'psa10' && !/\bpsa\s*10\b/i.test(title)) return 'not PSA 10'
@@ -335,7 +346,7 @@ export async function lookupSoldSales(
   env: EbaySoldEnv,
 ): Promise<{ sales: SoldSale[]; source: SoldSource }> {
   const query = soldQuery(card, grade)
-  const cacheKey = `sold:v3:${grade}:${query}`.toLowerCase()
+  const cacheKey = `sold:v4:${grade}:${query}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as { sales: SoldSale[]; source: SoldSource }

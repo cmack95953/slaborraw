@@ -16,6 +16,7 @@ import { applySetDecision, type SetEvidence } from './setVerify'
 import { correctCardYear } from './cardYear'
 import { fetchSoldSales, priceFromSoldSales, type EbaySoldEnv } from './soldComps'
 import { lookupSetParallelDetails } from './setParallels'
+import { hobbyParallel, normalizePrintRun } from './parallelAlias'
 
 const identificationSchema = cardAnalysisSchema.shape.identification
 
@@ -65,7 +66,8 @@ function cleanIdentification(card: CardAnalysis['identification']): CardAnalysis
     setName: clean(card.setName),
     cardNumber: clean(card.cardNumber),
     playerOrPokemon: clean(card.playerOrPokemon),
-    officialParallel: blankField(card.officialParallel) ? null : card.officialParallel,
+    officialParallel: blankField(card.officialParallel) ? null : (hobbyParallel(card.officialParallel) ?? card.officialParallel),
+    printRun: normalizePrintRun(card.printRun) ?? (blankField(card.printRun) ? null : card.printRun),
   })
 }
 
