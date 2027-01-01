@@ -280,7 +280,8 @@ export default {
         browseOk: browse.ok,
         browseError: browse.error,
         ebayEnv: env.EBAY_ENV === 'production' ? 'production' : 'sandbox',
-        insightsLikely: browse.ok,
+        insightsLikely: false,
+        dealsReady: browse.ok && env.EBAY_ENV === 'production',
       }, 200, cors)
     }
 

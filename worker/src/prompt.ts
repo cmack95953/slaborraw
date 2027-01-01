@@ -47,12 +47,12 @@ Look carefully for an autograph, relic, patch, and serial stamp. A colored paral
 Pokemon: set isAuto true only for a real signature or a signed/staff-signed card. Do not treat the illustrator credit, copyright line, set logo, or a normal stamp as an autograph. A staff promo stamp is not an autograph unless a signature is also visible.
 variants is a short list of the other official parallels or finishes for this same card number, up to 8. Sports examples: "Orange Refractor /25", "Orange Geometric Refractor /25", "Refractor", "Gold /50". Pokemon examples: "Holo", "Reverse Holo", and other reverse patterns when they exist. Each item is {"label":"Orange Refractor /25","officialParallel":"Orange Refractor","printRun":"/25","subsetInsert":null}. Include the current variant in the list.`
 
-export const EVIDENCE_PROMPT = `Identify this trading card by answering these steps IN ORDER from what is visible on the photo(s). Do not search the web. Do not guess a grade for a raw card.
+export const EVIDENCE_PROMPT = `Identify this trading card by answering these steps IN ORDER from what is visible on the photo(s). Do not search the web. Do not guess a grade for a raw card. Read printed text before guessing from design. Never invent a year, set, card number, or parallel that is not supported by the photo.
 
 STEP 1 — SET:
 - brandText: visible logo or brand words (e.g. ["Topps", "Chrome"], ["Panini", "Prizm"], ["Pokemon"]).
 - visibleSetText: set/product name if printed or clearly recognizable from the card design (e.g. "Topps Chrome Football", "Prizm Basketball", "151"). Leave empty if unsure.
-- yearText: 4-digit product year if printed on the card/copyright or clearly identifiable from the design, otherwise "".
+- yearText: 4-digit product year if printed on the card, copyright line, or clearly identifiable from the design, otherwise "". Do not use the player's draft year or season year.
 - sportOrCategory: Baseball, Football, Basketball, Hockey, Soccer, Pokemon, or Other.
 - designNotes: brief description of border/frame/foil cues that distinguish the set/year.
 
@@ -65,7 +65,7 @@ STEP 2 — PLAYER / POKEMON:
 STEP 3 — BASE CARD DESIGN OR INSERT/SUBSET:
 - isBaseDesign: true if this uses the standard base card photo and layout, false if it is an insert, subset, or special art card.
 - insertOrSubset: name of the insert/subset if printed or obvious (e.g. "Downtown", "Kaboom", "Future Stars", "Special Illustration Rare"), otherwise null.
-- cardNumber: card number ONLY if actually visible on front or back (e.g. "70", "199/165"). Leave "" if not visible.
+- cardNumber: card number ONLY if actually visible on front or back (e.g. "70", "199/165"). Pokemon collector numbers are usually printed at the bottom of the front, like "199/165" or "269/193". Sports backs usually print the number. Leave "" if not visible. Do not guess a number from memory.
 
 STEP 4 — PARALLEL / VARIANT DETAILS:
 - isParallel: true if the card has a parallel finish, color border, refractor/prizm sheen, pattern, or serial numbering (false for plain base).
@@ -82,7 +82,7 @@ SLAB (only if graded in a slab):
 - slabbed, grader (PSA/BGS/SGC/CGC/TAG/other or null), grade (e.g. "10" or "9.5" or null), certNumber (or null).
 - language (e.g. "English", "Japanese", or null), confidence ("high", "medium", "low").
 
-If a back photo is attached, read the card number, set name, year, and copyright from it. Return JSON only.`
+If a back photo is attached, read the card number, set name, year, copyright, and any serial or parallel text from it. Prefer the back for year, set, and card number when those are printed there. Return JSON only.`
 
 export const SET_VERIFY_PROMPT = `Verify the card set against live checklist sources. Use web search. Prefer Beckett, Cardboard Connection, TCDB, Topps or Panini checklists, and 130point or eBay sold titles.
 
@@ -118,29 +118,20 @@ Return JSON only:
   "notes": []
 }
 
-sourceTag is "exact" only when recent sold comps exist for this exact card. Otherwise estimate and set sourceTag to "estimated" with estimationMethod.
-
-If there are no sold comps, do not return a null average. Fall back in this order and name the basis in estimationMethod:
-1. Recent raw sold comps for this exact card.
-2. Current active listings for this exact card.
-3. Comparable parallels of the same player and set, or the same parallel for a similar player.
-Only use null when none of those exist.`
+sourceTag must be "exact". Use only real sold listings of this exact card, parallel, and grade. Never estimate, never use a multiplier, never use a nearby parallel, and never invent a price. If there are no exact sold comps, return average null, saleCount 0, and estimationMethod "No sales found".`
 
 export const GRADED_COMPS_PROMPT = `Search live sold listings for PSA 9 and PSA 10 prices of this exact card. Use eBay sold listings, 130point, PriceCharting, and PSA Auction Prices. Never use memorized prices.
 If the card is an autograph, relic, or patch, use only graded comps for that autograph or memorabilia card. Never use the non-auto or non-relic parallel.
 
-If exact PSA sales are missing, especially for low-numbered cards (/5 /10 /25 /50) or brand-new releases, do not return null averages. Fall back in this order and put "No PSA sales yet" plus the basis in estimationMethod:
-1. Raw sold comps for this exact card, times realistic multipliers (~1.1-1.3x PSA 9, ~2.5-4x PSA 10).
-2. Active raw or graded listings for this exact card.
-3. Comparable parallels of the same player, or the same parallel for a similar player in the same set.
+If exact PSA sales are missing, return a null average and "No sales found". Never estimate from raw prices, multipliers, active listings, or nearby cards.
 
 Return JSON only:
 {
   "psa9": { "average": 140, "saleCount": 3, "sourceTag": "exact", "estimationMethod": null },
-  "psa10": { "average": 320, "saleCount": 2, "sourceTag": "estimated", "estimationMethod": "..." },
+  "psa10": { "average": null, "saleCount": 0, "sourceTag": "exact", "estimationMethod": "No sales found" },
   "confidence": "medium",
   "sourceUrls": ["https://..."],
-  "marketNotes": ["Modern Pokemon PSA 9s typically sell near raw price"]
+  "marketNotes": ["No sales found"]
 }
 
 Do not judge the card's physical condition or predict a grade.`

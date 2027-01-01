@@ -19,8 +19,8 @@ export const PASSCODE_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const SETTINGS_STORAGE_KEY = 'slaborraw.settings'
 export const QUEUE_STORAGE_KEY = 'slaborraw.queue'
 
-export const MAX_IMAGE_EDGE = 1600
-export const JPEG_QUALITY = 0.82
+export const MAX_IMAGE_EDGE = 2048
+export const JPEG_QUALITY = 0.9
 export const ANALYZE_CONCURRENCY = 3
 export const REFRESH_CONCURRENCY = 3
 export const REFRESH_COST_PER_CARD = 0.015

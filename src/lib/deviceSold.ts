@@ -212,20 +212,24 @@ async function fetchGrade(card: CardIdentification, grade: Grade): Promise<{ sal
   // Try each query form. Plain HTTP first; if eBay challenges it, load the same page in a hidden Safari view.
   for (const query of queries) {
     const url = ebaySoldSearchUrl(query)
-    let page = await fetchWithHttp(url)
-    const httpChallenged = challenged(page)
-    debug.attempts!.push({ via: 'device eBay', query, status: page.status, challenged: httpChallenged, parsed: 0, matched: 0, error: page.error })
-    let blocked = Boolean(page.error) || httpChallenged
-    if (blocked) {
-      const view = await fetchWithWebView(url)
-      if (view) {
-        const viewChallenged = challenged(view)
-        debug.attempts!.push({ via: 'device eBay (Safari view)', query, status: view.status, challenged: viewChallenged, parsed: 0, matched: 0, error: view.error })
-        if (!view.error && !viewChallenged) {
-          page = view
-          blocked = false
-        }
+    let page: PageResult = { status: null, html: '' }
+    let blocked = true
+    const view = await fetchWithWebView(url)
+    if (view) {
+      const viewChallenged = challenged(view)
+      debug.attempts!.push({ via: 'device eBay (Safari view)', query, status: view.status, challenged: viewChallenged, parsed: 0, matched: 0, error: view.error })
+      if (!view.error && !viewChallenged) {
+        page = view
+        blocked = false
+      } else {
+        page = view
       }
+    }
+    if (blocked) {
+      page = await fetchWithHttp(url)
+      const httpChallenged = challenged(page)
+      debug.attempts!.push({ via: 'device eBay', query, status: page.status, challenged: httpChallenged, parsed: 0, matched: 0, error: page.error })
+      blocked = Boolean(page.error) || httpChallenged
     }
     if (blocked) {
       debug.status = page.status

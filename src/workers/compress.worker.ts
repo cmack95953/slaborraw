@@ -1,5 +1,5 @@
-const MAX_EDGE = 1600
-const QUALITY = 0.82
+const MAX_EDGE = 2048
+const QUALITY = 0.9
 
 self.onmessage = async (event: MessageEvent<{ id: string; file: Blob }>) => {
   const { id, file } = event.data

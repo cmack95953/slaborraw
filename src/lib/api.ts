@@ -375,6 +375,8 @@ export interface OpportunityStatus {
   browseOk: boolean
   browseError: string | null
   ebayEnv: string
+  insightsLikely?: boolean
+  dealsReady?: boolean
 }
 
 export async function fetchOpportunityStatus(passcode: string): Promise<OpportunityStatus> {

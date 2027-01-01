@@ -1,8 +1,8 @@
-import { ebayActiveSearchUrl, parseEbayActiveHtml, type ActiveListing } from './ebayActiveHtml'
-import { searchBrowseListings, type EbayBrowseEnv } from './ebayBrowse'
-import { fetchEbayHtml, lookupExactEbaySales } from './exactEbaySold'
+import { searchBrowseListings, ebayProductionReady, type EbayBrowseEnv } from './ebayBrowse'
+import { lookupExactEbaySales } from './exactEbaySold'
 import { buildDeal, parseCandidate, type OpportunityDeal } from './opportunityDeals'
-import { cardIdentityKey, type CardHold, type OpportunitySport } from './opportunityParse'
+import { cardIdentityKey, type CardHold, type OpportunitySport, type ParsedListingCard } from './opportunityParse'
+import type { ActiveListing } from './ebayActiveHtml'
 import type { EbaySoldEnv } from './soldComps'
 
 export interface OpportunityScanEnv extends EbaySoldEnv, EbayBrowseEnv {}
@@ -14,6 +14,11 @@ export interface OpportunityScanRequest {
   minPrice?: number
 }
 
+export interface OpportunityPendingCard {
+  listing: ActiveListing
+  card: ParsedListingCard
+}
+
 export interface OpportunityScanResult {
   player: string
   sport: OpportunitySport
@@ -23,9 +28,12 @@ export interface OpportunityScanResult {
   parsedCount: number
   source: 'ebay-browse' | 'ebay-search-page' | 'none'
   reason: string | null
-  fallback: 'device' | null
+  fallback: 'sold' | null
+  pending: OpportunityPendingCard[]
   cached: boolean
 }
+
+export const DEALS_SETUP_REASON = 'Deals needs production eBay Browse API keys on the Worker. Create a Production keyset at developer.ebay.com → Application Keys, store the App ID as EBAY_CLIENT_ID and the Cert ID as EBAY_CLIENT_SECRET, set EBAY_ENV=production, then redeploy the Worker. Public eBay search pages block the Worker and cloud IPs, so the phone should not scrape 40 players.'
 
 const SPORT_WORD: Record<OpportunitySport, string> = {
   NFL: 'football',
@@ -34,65 +42,49 @@ const SPORT_WORD: Record<OpportunitySport, string> = {
 }
 
 function searchQuery(player: string, sport: OpportunitySport, hold: CardHold): string {
-  return [player, SPORT_WORD[sport], hold === 'slab' ? 'PSA' : '-PSA -BGS -SGC'].filter(Boolean).join(' ')
+  return [player, SPORT_WORD[sport], hold === 'slab' ? 'PSA' : ''].filter(Boolean).join(' ')
 }
 
-async function listingsFromPages(query: string, minPrice: number): Promise<{ listings: ActiveListing[]; blocked: boolean; error: string | null }> {
-  const listings: ActiveListing[] = []
-  let blocked = false
-  let error: string | null = null
-  for (const format of ['bin', 'auction'] as const) {
-    const page = await fetchEbayHtml(ebayActiveSearchUrl(query, format, minPrice))
-    if (page.blocked) {
-      blocked = true
-      error = page.error
-      continue
-    }
-    listings.push(...parseEbayActiveHtml(page.html, format))
+function emptyResult(request: OpportunityScanRequest, reason: string): OpportunityScanResult {
+  return {
+    player: request.player,
+    sport: request.sport,
+    hold: request.hold,
+    deals: [],
+    listingCount: 0,
+    parsedCount: 0,
+    source: 'none',
+    reason,
+    fallback: null,
+    pending: [],
+    cached: false,
   }
-  return { listings, blocked, error }
 }
 
 export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: OpportunityScanRequest): Promise<OpportunityScanResult> {
   const minPrice = Math.max(200, request.minPrice ?? 200)
-  const cacheKey = `opp-scan:v1:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
+  if (!ebayProductionReady(env)) {
+    return emptyResult(request, DEALS_SETUP_REASON)
+  }
+
+  const cacheKey = `opp-scan:v2:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as OpportunityScanResult
-    return { ...parsed, cached: true }
+    return { ...parsed, pending: parsed.pending ?? [], cached: true }
   }
 
   const query = searchQuery(request.player, request.sport, request.hold)
-  let listings: ActiveListing[] = []
-  let source: OpportunityScanResult['source'] = 'none'
-  let reason: string | null = null
-  let fallback: OpportunityScanResult['fallback'] = null
-
   const browseBin = await searchBrowseListings(env, query, 'bin', minPrice)
-  const browseAuction = browseBin.configured && !browseBin.error
-    ? await searchBrowseListings(env, query, 'auction', minPrice)
-    : { listings: [], error: browseBin.error, configured: browseBin.configured }
+  const browseAuction = browseBin.error
+    ? { listings: [], error: browseBin.error, configured: browseBin.configured }
+    : await searchBrowseListings(env, query, 'auction', minPrice)
 
-  if (browseBin.listings.length || browseAuction.listings.length) {
-    listings = [...browseBin.listings, ...browseAuction.listings].map((listing) => (
-      listing.shipping == null ? { ...listing, shipping: 0 } : listing
-    ))
-    source = 'ebay-browse'
-  } else {
-    const pages = await listingsFromPages(query, minPrice)
-    if (pages.listings.length) {
-      listings = pages.listings
-      source = 'ebay-search-page'
-    } else {
-      reason = browseBin.configured
-        ? (browseBin.error || browseAuction.error || pages.error || 'No eBay listings returned')
-        : (pages.blocked
-          ? 'eBay Browse API keys are not configured, and eBay blocked the Worker from public search pages. On iPhone the app can fetch those pages directly. Add production EBAY_CLIENT_ID and EBAY_CLIENT_SECRET on the Worker for the website.'
-          : (pages.error || 'No eBay listings returned'))
-      fallback = 'device'
-    }
+  if (browseBin.error && !browseBin.listings.length && !browseAuction.listings.length) {
+    return emptyResult(request, browseBin.error || browseAuction.error || 'eBay Browse API returned no listings')
   }
 
+  const listings = [...browseBin.listings, ...browseAuction.listings]
   const parsed = listings.flatMap((listing) => {
     const card = parseCandidate(listing, request.player, request.sport, request.hold)
     if (!card) return []
@@ -101,10 +93,10 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     return [{ listing, card }]
   })
 
-  const unique = new Map<string, typeof parsed[number]['card']>()
+  const unique = new Map<string, ParsedListingCard>()
   for (const item of parsed) {
     const key = cardIdentityKey(item.card)
-    if (!unique.has(key) && unique.size < 8) unique.set(key, item.card)
+    if (!unique.has(key) && unique.size < 6) unique.set(key, item.card)
   }
 
   const salesByKey = new Map<string, Awaited<ReturnType<typeof lookupExactEbaySales>>>()
@@ -114,19 +106,29 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
 
   const deals: OpportunityDeal[] = []
   for (const item of parsed) {
-    const key = cardIdentityKey(item.card)
-    const sold = salesByKey.get(key)
+    const sold = salesByKey.get(cardIdentityKey(item.card))
     if (!sold) continue
     const deal = buildDeal({ listing: item.listing, card: item.card, sport: request.sport, sales: sold.sales })
     if (deal) deals.push(deal)
   }
 
-  if (!deals.length && !reason) {
-    const soldBlocked = [...salesByKey.values()].some((item) => item.blocked)
-    if (!parsed.length) reason = listings.length ? 'Listings were found, but none parsed to an exact year, set, and grade with known shipping.' : 'No eBay listings at $200 or more for this player.'
+  const soldBlocked = [...salesByKey.values()].some((item) => item.blocked)
+  let reason: string | null = null
+  let fallback: OpportunityScanResult['fallback'] = null
+  const pending: OpportunityPendingCard[] = []
+
+  if (!deals.length) {
+    if (!listings.length) reason = 'No eBay listings at $200 or more for this player.'
+    else if (!parsed.length) reason = listings.some((listing) => listing.shipping == null)
+      ? 'Listings were found, but eBay did not return shipping, or none parsed to an exact year, set, and grade.'
+      : 'Listings were found, but none parsed to an exact year, set, and grade with known shipping.'
     else if (soldBlocked) {
-      reason = 'Active listings loaded, but eBay blocked sold-comp lookup on the Worker. On iPhone the app fetches sold pages directly. Comps stay empty until those real sales are available.'
-      fallback = 'device'
+      reason = 'Active listings loaded from the eBay Browse API, but sold comps are not available on the Worker. Marketplace Insights is a restricted eBay API. On iPhone, SlabOrRaw can fetch a few sold pages for these exact cards.'
+      fallback = 'sold'
+      for (const item of parsed) {
+        if (pending.length >= 6) break
+        if (!pending.some((entry) => cardIdentityKey(entry.card) === cardIdentityKey(item.card))) pending.push(item)
+      }
     } else reason = 'No listing was at least 20% under 3 or more exact sales from the last 90 days.'
   }
 
@@ -137,12 +139,13 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     deals,
     listingCount: listings.length,
     parsedCount: parsed.length,
-    source,
+    source: listings.length ? 'ebay-browse' : 'none',
     reason,
     fallback,
+    pending,
     cached: false,
   }
-  if (env.SLABORRAW_KV && (deals.length || listings.length)) {
+  if (env.SLABORRAW_KV && listings.length) {
     await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(result), { expirationTtl: 12 * 60 })
   }
   return result

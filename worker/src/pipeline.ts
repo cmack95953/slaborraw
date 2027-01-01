@@ -124,9 +124,10 @@ function cleanIdentification(card: CardAnalysis['identification']): CardAnalysis
   return cleaned.manualVerified ? cleaned : correctCardYear(cleaned)
 }
 
-function shouldAskForBack(card: CardAnalysis['identification'], imageCount: number, textOnly: boolean): boolean {
+export function shouldAskForBack(card: CardAnalysis['identification'], imageCount: number, textOnly: boolean): boolean {
   if (textOnly || imageCount >= 2) return false
   if (blankField(card.playerOrPokemon)) return true
+  if (card.setConfidence !== 'high' && blankField(card.cardNumber)) return true
   return card.confidence === 'low' && (card.candidateSets?.length ?? 0) >= 2
 }
 
@@ -228,12 +229,17 @@ export async function runPipeline(
     throw new NeedsPickSignal(identified.card)
   }
   if (!input.lockedSet) {
+    const askBack = shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim()))
     identified.card = {
       ...identified.card,
-      needsBack: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim())),
-      backReason: shouldAskForBack(identified.card, input.images.length, Boolean(input.textOnly?.trim()))
+      needsBack: askBack,
+      backReason: askBack
         ? (identified.card.backReason?.trim() || 'Scan the back to confirm this match.')
         : null,
+    }
+    if (askBack) {
+      emit({ type: 'needsBack', reason: identified.card.backReason || 'Scan the back to confirm this match.', identification: identified.card, name: identified.card.playerOrPokemon || undefined })
+      throw new NeedsBackSignal(identified.card.backReason || 'Scan the back to confirm this match.', identified.card)
     }
   }
   if (!identified.card.playerOrPokemon.trim() && !identified.card.setName.trim() && !identified.card.year.trim()) {
@@ -687,8 +693,8 @@ async function identifyCard(input: PipelineInput, hint: string): Promise<{ card:
         setConfidence: 'low' as const,
         confidence: 'low' as const,
         candidateSets: candidates,
-        needsBack: false,
-        backReason: null,
+        needsBack: true,
+        backReason: 'Scan the back for the card number, set, and year.',
       }
       return {
         card: { ...card, decisionSteps: buildDecisionSteps(evidence, card, setQuestion) },

@@ -14,13 +14,13 @@ Until the Worker is deployed, open [https://cmack95953.github.io/slaborraw/?demo
 - **Backend:** Cloudflare Worker `slaborraw-api` in `/worker`. It holds secrets and calls the xAI Responses API. Identify uses `IDENTIFY_MODEL` (default `grok-4.20-0309-non-reasoning`). Checklist and comps run in parallel on `RESEARCH_MODEL`. The Worker streams NDJSON stages back to the phone.
 - **Passcode gate:** the UI sends `X-App-Passcode`. The Worker returns 401 for a wrong passcode. A correct passcode is remembered on the device for 30 days.
 
-The Worker never uses static price knowledge. Every analysis asks Grok to search live sources (eBay sold listings, 130point, PriceCharting, PSA Auction Prices, and current checklists).
+Prices come only from real sold listings of the exact card, parallel, and grade. If those sales are missing, the app shows **No sales found**. It never estimates a price.
 
 The app opens on **Home**. Search any card, look up a cert number, or tap **Scan cards**. The camera starts only on the Scan tab. Bottom navigation is Home, Scan, Opportunities, Collection, and Settings.
 
 **Opportunities** finds NFL, NBA, and MLB cards of watched players listed on eBay at least 20% under recent exact sales of that same card. A comp is the average of at least 3 real sales from the last 90 days with the same year, set, parallel, serial run, and grade. Raw comps only use raw sales. PSA 10 comps only use PSA 10 sales. Listings under $200 including shipping are skipped. If those sales are missing, the card does not appear. The scanner never uses a multiplier, a nearby parallel, or an AI price.
 
-Default names live in [`src/config/opportunityPlayers.ts`](src/config/opportunityPlayers.ts). The tab can also add or remove players on the phone. Active listings use the eBay Browse API when `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` are set on the Worker. Those keys must be a production keyset for live eBay results. Sold comps use Marketplace Insights when that API is enabled on the keyset, otherwise the same eBay sold pages the rest of the app uses. eBay often blocks the Worker from those public pages; the iPhone app then fetches them with the existing on-device eBay lookup. The feed caches for 12 minutes and refreshes when the tab opens. Redeploy the Worker after pulling Opportunities changes.
+Default names live in [`src/config/opportunityPlayers.ts`](src/config/opportunityPlayers.ts). The tab can also add or remove players on the phone. Active listings use the official eBay Browse API. That needs a **production** keyset: `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, and `EBAY_ENV=production`. Sandbox keys cannot see live $200 cards. Public eBay search and sold pages block the Worker and other cloud IPs, so Deals does not scrape those pages for the whole watchlist. Sold comps use Marketplace Insights when eBay has enabled that restricted API on the keyset. Otherwise the iPhone app may fetch a few sold pages for cards that already loaded from Browse. If eBay challenges the phone, scanning stops. The feed caches for 12 minutes. Redeploy the Worker after pulling Opportunities changes.
 
 Cert lookup uses the PSA public API when `PSA_API_TOKEN` is set. A PSA token is optional: without it, the Worker reads the public cert page and can fall back to xAI web search. CGC, BGS/Beckett, SGC, and TAG use their public verification pages, then the same search fallback. Missing certs show **Cert not found**.
 
@@ -118,7 +118,7 @@ cd worker
 npx wrangler deploy
 ```
 
-CORS is limited to `https://cmack95953.github.io`, localhost, and the Capacitor origins `capacitor://localhost` and `https://localhost`. Uploads are size-limited; the browser compresses photos to about 1600px JPEG first.
+CORS is limited to `https://cmack95953.github.io`, localhost, and the Capacitor origins `capacitor://localhost` and `https://localhost`. Uploads are size-limited; the browser compresses photos to about 2048px JPEG first.
 
 ## iPhone TestFlight
 
@@ -154,7 +154,7 @@ Listing stays off until these Worker secrets exist: `EBAY_CLIENT_ID`, `EBAY_CLIE
    ```
 7. Redeploy the Worker. In SlabOrRaw Settings, tap **Connect eBay** and approve access.
 8. Create shipping, payment, and return policies in eBay Seller Hub, plus at least one inventory location. The confirm sheet lists those policies. Nothing publishes until you tap **Publish listing**.
-9. Repeat the keyset and RuName steps for Production, then set `EBAY_ENV = "production"` and redeploy.
+9. Repeat the keyset and RuName steps for Production, then set `EBAY_ENV = "production"` and redeploy. Deals cannot show live listings until those production keys are on the Worker. Get them at [developer.ebay.com](https://developer.ebay.com) → **Application Keys** → Production keyset. The App ID is `EBAY_CLIENT_ID`. The Cert ID is `EBAY_CLIENT_SECRET`. If the production keyset is disabled, finish the marketplace account-deletion compliance prompt on that page. Production Browse API access can also require eBay's Application Growth Check. Marketplace Insights, the official sold-history API, is limited release and is not open to most new apps.
 
 ## GitHub Pages
 
