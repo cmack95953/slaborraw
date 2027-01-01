@@ -93,7 +93,7 @@ export function UploadZone({
         }`}
       >
         <p className="text-sm font-medium text-slate-200">Drag and drop card photos</p>
-        <p className="mt-1 text-xs text-slate-400">JPEG, PNG, or WebP · resized to 1600px</p>
+        <p className="mt-1 text-xs text-slate-400">JPEG, PNG, or WebP · resized to 2048px</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button
             type="button"

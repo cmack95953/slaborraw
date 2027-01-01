@@ -25,27 +25,32 @@ export function ebayBrowseConfigured(env: EbayBrowseEnv): boolean {
   return Boolean(env.EBAY_CLIENT_ID && env.EBAY_CLIENT_SECRET)
 }
 
+export function ebayBrowseHost(env: EbayBrowseEnv): string {
+  return env.EBAY_ENV === 'production' ? 'https://api.ebay.com' : 'https://api.sandbox.ebay.com'
+}
+
+export function ebayProductionReady(env: EbayBrowseEnv): boolean {
+  return ebayBrowseConfigured(env) && env.EBAY_ENV === 'production'
+}
+
 async function applicationToken(env: EbayBrowseEnv): Promise<string | null> {
   if (!ebayBrowseConfigured(env)) return null
-  const hosts = ['https://api.ebay.com', 'https://api.sandbox.ebay.com']
-  for (const host of hosts) {
-    try {
-      const response = await fetch(`${host}/identity/v1/oauth2/token`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${btoa(`${env.EBAY_CLIENT_ID}:${env.EBAY_CLIENT_SECRET}`)}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: 'grant_type=client_credentials&scope=' + encodeURIComponent('https://api.ebay.com/oauth/api_scope'),
-      })
-      if (!response.ok) continue
-      const data = (await response.json()) as { access_token?: string }
-      if (data.access_token) return data.access_token
-    } catch {
-      // Try the other host. Production keys fail on sandbox and vice versa.
-    }
+  const host = ebayBrowseHost(env)
+  try {
+    const response = await fetch(`${host}/identity/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${btoa(`${env.EBAY_CLIENT_ID}:${env.EBAY_CLIENT_SECRET}`)}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials&scope=' + encodeURIComponent('https://api.ebay.com/oauth/api_scope'),
+    })
+    if (!response.ok) return null
+    const data = (await response.json()) as { access_token?: string }
+    return data.access_token ?? null
+  } catch {
+    return null
   }
-  return null
 }
 
 function shippingFrom(item: BrowseItem): number | null {
@@ -90,6 +95,9 @@ export async function searchBrowseListings(
   if (!ebayBrowseConfigured(env)) {
     return { listings: [], error: 'eBay Browse API keys are not configured', configured: false }
   }
+  if (env.EBAY_ENV !== 'production') {
+    return { listings: [], error: 'Live Deals needs EBAY_ENV=production and a production eBay keyset. Sandbox listings are not real cards.', configured: true }
+  }
   const token = await applicationToken(env)
   if (!token) return { listings: [], error: 'eBay application token failed. Check EBAY_CLIENT_ID and EBAY_CLIENT_SECRET.', configured: true }
   const params = new URLSearchParams({
@@ -107,29 +115,26 @@ export async function searchBrowseListings(
     'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US',
     'X-EBAY-C-ENDUSERCTX': 'contextualLocation=country%3DUS%2Czip%3D10001',
   }
-  for (const host of ['https://api.ebay.com', 'https://api.sandbox.ebay.com']) {
-    try {
-      const response = await fetch(`${host}/buy/browse/v1/item_summary/search?${params}`, { headers })
-      if (response.status === 401 || response.status === 403) continue
-      if (!response.ok) {
-        const body = await response.text()
-        return { listings: [], error: `eBay Browse API failed (${response.status}) ${body.slice(0, 120)}`, configured: true }
-      }
-      const data = (await response.json()) as { itemSummaries?: BrowseItem[] }
-      const listings = (data.itemSummaries ?? []).flatMap((item) => {
-        const listing = listingFromItem(item, format)
-        return listing ? [listing] : []
-      })
-      return { listings, error: null, configured: true }
-    } catch (error) {
-      return { listings: [], error: error instanceof Error ? error.message : 'eBay Browse API request failed', configured: true }
+  try {
+    const response = await fetch(`${ebayBrowseHost(env)}/buy/browse/v1/item_summary/search?${params}`, { headers })
+    if (!response.ok) {
+      const body = await response.text()
+      return { listings: [], error: `eBay Browse API failed (${response.status}) ${body.slice(0, 120)}`, configured: true }
     }
+    const data = (await response.json()) as { itemSummaries?: BrowseItem[] }
+    const listings = (data.itemSummaries ?? []).flatMap((item) => {
+      const listing = listingFromItem(item, format)
+      return listing ? [listing] : []
+    })
+    return { listings, error: null, configured: true }
+  } catch (error) {
+    return { listings: [], error: error instanceof Error ? error.message : 'eBay Browse API request failed', configured: true }
   }
-  return { listings: [], error: 'eBay Browse API rejected the application keys', configured: true }
 }
 
 export async function probeEbayBrowse(env: EbayBrowseEnv): Promise<{ configured: boolean; ok: boolean; error: string | null }> {
   if (!ebayBrowseConfigured(env)) return { configured: false, ok: false, error: 'EBAY_CLIENT_ID and EBAY_CLIENT_SECRET are not set' }
+  if (env.EBAY_ENV !== 'production') return { configured: true, ok: false, error: 'EBAY_ENV is sandbox. Live Deals needs production keys and EBAY_ENV=production.' }
   const token = await applicationToken(env)
   if (!token) return { configured: true, ok: false, error: 'eBay application token failed' }
   return { configured: true, ok: true, error: null }

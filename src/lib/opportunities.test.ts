@@ -3,7 +3,10 @@ import { defaultPlayersFor } from '../config/opportunityPlayers'
 import { parseEbayActiveHtml } from '../../worker/src/ebayActiveHtml'
 import { parseListingCard, soldGradeArg } from '../../worker/src/opportunityParse'
 import { buildDeal, filterDeals, qualifyingExactSales, sortBuyNow, sortEndingSoon } from '../../worker/src/opportunityDeals'
-import { saleRejectReason } from '../../worker/src/soldComps'
+import { ebayPageBlocked, saleRejectReason } from '../../worker/src/soldComps'
+import { scanPlayerOpportunities } from '../../worker/src/opportunities'
+import { ebayProductionReady } from '../../worker/src/ebayBrowse'
+import { shouldAskForBack } from '../../worker/src/pipeline'
 import { readFileSync } from 'node:fs'
 
 const mahomes = parseListingCard('2017 Panini Prizm Patrick Mahomes Silver RC #269 PSA 10', 'Patrick Mahomes', 'NFL')!
@@ -139,7 +142,43 @@ describe('app wiring', () => {
     expect(app).toContain('ariaLabel="Opportunities"')
     expect(app).toContain("setTab('opportunities')")
     expect(app).toContain("tab === 'snap'")
+    expect(app).toContain('awaitingBack: true')
     const scan = readFileSync(new URL('../components/ScanScreen.tsx', import.meta.url), 'utf8')
     expect(scan).toContain('onCapture')
+    const feed = readFileSync(new URL('./opportunities/scan.ts', import.meta.url), 'utf8')
+    expect(feed).toContain('fetchOpportunityStatus')
+    expect(feed).not.toContain('scanPlayerOnDevice')
+  })
+})
+
+describe('deals setup and scan back-request', () => {
+  it('does not treat sandbox or missing keys as a live Deals scanner', async () => {
+    expect(ebayProductionReady({})).toBe(false)
+    expect(ebayProductionReady({ EBAY_CLIENT_ID: 'id', EBAY_CLIENT_SECRET: 'secret', EBAY_ENV: 'sandbox' })).toBe(false)
+    const result = await scanPlayerOpportunities({ EBAY_ENV: 'sandbox' }, { player: 'Bo Nix', sport: 'NFL', hold: 'raw' })
+    expect(result.deals).toEqual([])
+    expect(result.fallback).toBeNull()
+    expect(result.reason).toMatch(/production eBay Browse API keys/)
+  })
+
+  it('treats eBay 403 error pages as blocked', () => {
+    expect(ebayPageBlocked(403, '<html><title>Error Page | eBay</title></html>')).toBe(true)
+  })
+
+  it('asks for the back when the front has a player but no confirmed set or card number', () => {
+    expect(shouldAskForBack({
+      playerOrPokemon: 'Bo Nix',
+      cardNumber: '',
+      setConfidence: 'medium',
+      confidence: 'medium',
+      candidateSets: [],
+    } as never, 1, false)).toBe(true)
+    expect(shouldAskForBack({
+      playerOrPokemon: 'Charizard ex',
+      cardNumber: '199/165',
+      setConfidence: 'high',
+      confidence: 'high',
+      candidateSets: [],
+    } as never, 1, false)).toBe(false)
   })
 })

@@ -326,13 +326,14 @@ export default function App() {
       if (error instanceof NeedsBackError) {
         patch(card.id, {
           status: 'done',
-          awaitingBack: false,
+          awaitingBack: true,
           analysis: null,
-          error: 'Set not confirmed. Pick a candidate or search.',
-          stageLabel: 'Unconfirmed set',
+          error: error.reason || 'Scan the back to confirm this match.',
+          stageLabel: 'Scan back',
           previewName: error.identification?.playerOrPokemon || null,
           previewIdentification: error.identification,
         })
+        setScanHint('Scan the back to confirm')
         return
       }
       const message = friendlyScanError(error instanceof Error ? error.message : 'Analysis failed')
@@ -1234,7 +1235,7 @@ export default function App() {
   }
 
   return (
-    <div className={`mx-auto min-h-dvh max-w-lg ${tab === 'snap' || reviewOpen ? '' : 'pb-36'}`}>
+    <div className={`mx-auto min-h-dvh max-w-lg ${tab === 'snap' || reviewOpen ? '' : 'pb-44'}`}>
       {tab === 'snap' && !reviewOpen ? (
         <ScanScreen
           cards={scanCards}
@@ -1428,8 +1429,8 @@ export default function App() {
       ) : null}
 
       {tab !== 'snap' && !reviewOpen ? (
-      <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-3 pt-2 safe-bottom">
-        <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
+      <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-2 pt-2 safe-bottom">
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-0.5">
           <TabButton active={tab === 'home'} label="Home" icon={<Home size={16} />} onClick={() => { setLookup(null); setTab('home') }} />
           <TabButton active={false} label="Scan" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
           <TabButton active={tab === 'opportunities'} label="Deals" ariaLabel="Opportunities" icon={<Tag size={16} />} onClick={() => setTab('opportunities')} />
@@ -1546,7 +1547,7 @@ function TabButton({ active, label, ariaLabel, icon, onClick }: { active: boolea
       type="button"
       onClick={onClick}
       aria-label={ariaLabel || label}
-      className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 text-[10px] font-semibold leading-none tracking-tight ${active ? 'bg-white text-slate-950' : 'text-slate-300'}`}
+      className={`flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-0 text-[9px] font-semibold leading-none tracking-tight ${active ? 'bg-white text-slate-950' : 'text-slate-300'}`}
     >
       {icon}
       <span className="max-w-full px-0.5 text-center">{label}</span>

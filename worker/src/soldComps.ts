@@ -341,7 +341,7 @@ export function parseEbaySoldHtml(html: string): SoldSale[] {
 
 export function ebayPageBlocked(status: number, html: string): boolean {
   if (status !== 200 || html.length < 2000) return true
-  return /pardon our interruption|captcha|bot challenge|error page \| ebay|splashui\/challenge/i.test(html)
+  return /pardon our interruption|captcha|bot challenge|error page \| ebay|splashui\/challenge|something went wrong on our end/i.test(html)
 }
 
 function ebayItemKey(url: string): string | null {

@@ -191,15 +191,20 @@ export function OpportunitiesScreen({
       </button>
 
       {demoMode ? <p className="rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">Unlock with the passcode to scan live eBay listings. Demo mode does not invent deals.</p> : null}
-      {busy ? <p className="text-sm text-slate-400">Scanning {feed?.scanned ?? 0} / {feed?.total ?? players.length} players…</p> : null}
-      {feed?.reason && !visible.length ? <p className="rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-300">{feed.reason}</p> : null}
+      {busy ? <p className="text-sm text-slate-400">Scanning {feed?.scanned ?? 0} / {feed?.total ?? Math.min(players.length, 8)} players…</p> : null}
+      {feed?.reason ? <p className="rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-300">{feed.reason}</p> : null}
+      {feed?.setupNeeded ? (
+        <p className="rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
+          Live deals stay empty until production eBay keys are on the Worker. The app will not scrape eBay search pages for the whole watchlist.
+        </p>
+      ) : null}
 
       <section>
         <h2 className="text-sm font-semibold text-white">Ending Soon</h2>
         <p className="mt-1 text-xs text-slate-400">Auctions under comps. Current bid will likely rise.</p>
         <div className="mt-2 space-y-2">
           {auctions.map((deal) => <DealRow key={deal.id} deal={deal} now={now} onOpen={() => setSelected(deal)} />)}
-          {!auctions.length ? <p className="py-4 text-center text-sm text-slate-500">No auctions under comps right now.</p> : null}
+          {!auctions.length ? <p className="py-4 text-center text-sm text-slate-500">{feed?.reason ? 'No auctions to show until listings and exact sold comps load.' : 'No auctions under comps right now.'}</p> : null}
         </div>
       </section>
 
@@ -208,7 +213,7 @@ export function OpportunitiesScreen({
         <p className="mt-1 text-xs text-slate-400">Fixed-price listings sorted by biggest discount.</p>
         <div className="mt-2 space-y-2">
           {bins.map((deal) => <DealRow key={deal.id} deal={deal} now={now} onOpen={() => setSelected(deal)} />)}
-          {!bins.length ? <p className="py-4 text-center text-sm text-slate-500">No Buy It Now deals under comps right now.</p> : null}
+          {!bins.length ? <p className="py-4 text-center text-sm text-slate-500">{feed?.reason ? 'No Buy It Now deals to show until listings and exact sold comps load.' : 'No Buy It Now deals under comps right now.'}</p> : null}
         </div>
       </section>
 
