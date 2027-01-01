@@ -341,21 +341,19 @@ async function rebuildSportFeed(env: FeedEnv, sport: OpportunitySport, listings:
     const entry = listings.players[player]
     if (entry && now - entry.at < LISTING_TTL_MS) covered += 1
   }
-  for (const hold of FEED_HOLDS) {
-    const tiles: FeedTile[] = []
-    for (const player of FEED_PLAYERS[sport]) {
-      const entry = listings.players[player]
-      if (!entry || now - entry.at >= LISTING_TTL_MS) continue
-      for (const listing of entry.listings) {
-        const card = parseListingCard(listing.title, player, sport)
-        if (!card || holdOf(card) !== hold) continue
-        if (listing.shipping == null) continue
-        const comp = comps.cards[cardIdentityKey(card)]
-        tiles.push(tileFrom(listing, card, sport, comp?.sales, now))
-      }
+  const tilesByHold: Record<CardHold, FeedTile[]> = { raw: [], slab: [] }
+  for (const player of FEED_PLAYERS[sport]) {
+    const entry = listings.players[player]
+    if (!entry || now - entry.at >= LISTING_TTL_MS) continue
+    for (const listing of entry.listings) {
+      if (listing.shipping == null) continue
+      const card = parseListingCard(listing.title, player, sport)
+      if (!card) continue
+      const comp = comps.cards[cardIdentityKey(card)]
+      tilesByHold[holdOf(card)].push(tileFrom(listing, card, sport, comp?.sales, now))
     }
-    holds[hold] = { sections: buildSections(tiles, now) }
   }
+  for (const hold of FEED_HOLDS) holds[hold] = { sections: buildSections(tilesByHold[hold], now) }
   const feed: SportFeed = {
     sport,
     updatedAt: new Date(now).toISOString(),
@@ -436,7 +434,8 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
   const budget = { used: 0, max: Math.max(0, RUN_BUDGET - used - 12) }
   const compCursor = await readJson<{ index: number }>(env, 'deals-feed:compcursor:v1', { index: 0 })
   const sportOrder = FEED_SPORTS.map((_, i) => FEED_SPORTS[(compCursor.index + i) % FEED_SPORTS.length]!)
-  outer: for (const sport of sportOrder) {
+  // One sport per run keeps parsing within the CPU limit; the cursor rotates sports.
+  outer: for (const sport of sportOrder.slice(0, 1)) {
     if (!listingsBySport.has(sport)) {
       listingsBySport.set(sport, await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} }))
       compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} }))
