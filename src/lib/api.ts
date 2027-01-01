@@ -369,3 +369,34 @@ async function readNdjson(response: Response, handlers: AnalyzeHandlers): Promis
   if (!analysis) throw new ApiError('Analysis stream ended without a result', 502)
   return analysis
 }
+
+export interface OpportunityStatus {
+  browseConfigured: boolean
+  browseOk: boolean
+  browseError: string | null
+  ebayEnv: string
+}
+
+export async function fetchOpportunityStatus(passcode: string): Promise<OpportunityStatus> {
+  const response = await fetch(`${API_URL}/opportunities/status`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  const data = (await response.json().catch(() => null)) as (OpportunityStatus & { error?: string }) | null
+  if (!response.ok || !data) throw new ApiError(data?.error || 'Opportunity status unavailable', response.status)
+  return data
+}
+
+export async function scanOpportunityPlayer(
+  passcode: string,
+  body: { player: string; sport: 'NFL' | 'NBA' | 'MLB'; hold: 'raw' | 'slab'; minPrice?: number },
+): Promise<import('../../worker/src/opportunities').OpportunityScanResult> {
+  const response = await fetch(`${API_URL}/opportunities/scan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [PASSCODE_HEADER]: passcode },
+    body: JSON.stringify(body),
+  })
+  const data = (await response.json().catch(() => null)) as (import('../../worker/src/opportunities').OpportunityScanResult & { error?: string }) | null
+  if (response.status === 404) throw new ApiError('Worker does not have the Opportunities scanner yet. Redeploy the Worker.', 404)
+  if (!response.ok || !data) throw new ApiError(data?.error || 'Opportunity scan failed', response.status)
+  return data
+}

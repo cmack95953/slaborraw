@@ -205,7 +205,9 @@ function brandMatches(title: string, card: SoldCard, pokemon: boolean): boolean 
   return true
 }
 
-export function saleRejectReason(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): string | null {
+export type ExactSaleGrade = 'raw' | 'psa9' | 'psa10' | { grader: string; grade: string }
+
+export function saleRejectReason(title: string, card: SoldCard, grade: ExactSaleGrade = 'raw'): string | null {
   const pokemon = isPokemonCard(card)
   const hay = normalizeTitle(title)
   if (/\b(lot|reprint|reprints|custom|digital|break|pick your|you pick|complete your set)\b/i.test(hay)) return 'lot or reprint'
@@ -238,10 +240,17 @@ export function saleRejectReason(title: string, card: SoldCard, grade: 'raw' | '
   if (grade === 'raw' && graded) return 'graded'
   if (grade === 'psa10' && !/\bpsa\s*10\b/i.test(title)) return 'not PSA 10'
   if (grade === 'psa9' && !/\bpsa\s*9\b/i.test(title)) return 'not PSA 9'
+  if (typeof grade === 'object') {
+    const wanted = `${grade.grader} ${grade.grade}`.trim()
+    const found = title.match(/\b(PSA|BGS|SGC|CGC|TAG)\s*(\d+(?:\.\d+)?)\b/i)
+    if (!found) return 'ungraded'
+    const actual = `${found[1]} ${found[2]}`
+    if (actual.toLowerCase() !== wanted.toLowerCase()) return 'grade mismatch'
+  }
   return null
 }
 
-export function saleMatchesCard(title: string, card: SoldCard, grade: 'raw' | 'psa9' | 'psa10' = 'raw'): boolean {
+export function saleMatchesCard(title: string, card: SoldCard, grade: ExactSaleGrade = 'raw'): boolean {
   return saleRejectReason(title, card, grade) == null
 }
 

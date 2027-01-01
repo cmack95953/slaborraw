@@ -21,6 +21,8 @@ import {
   saveEbayState,
   type EbayListingInput,
 } from './ebay'
+import { probeEbayBrowse } from './ebayBrowse'
+import { scanPlayerOpportunities } from './opportunities'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -267,6 +269,37 @@ export default {
       const cards = env.XAI_API_KEY ? await lookupChecklistCard(env, set, number, sport, player) : []
       if (env.SLABORRAW_KV && cards.length) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(cards), { expirationTtl: 60 * 60 * 24 * 14 })
       return json({ cards }, 200, cors)
+    }
+
+    if (url.pathname === '/opportunities/status' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const browse = await probeEbayBrowse(env)
+      return json({
+        browseConfigured: browse.configured,
+        browseOk: browse.ok,
+        browseError: browse.error,
+        ebayEnv: env.EBAY_ENV === 'production' ? 'production' : 'sandbox',
+        insightsLikely: browse.ok,
+      }, 200, cors)
+    }
+
+    if (url.pathname === '/opportunities/scan' && request.method === 'POST') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+      if (!allowOpportunityRequest(ip)) return json({ error: 'Rate limit exceeded. Try again in a minute.' }, 429, cors)
+      const body = (await request.json().catch(() => null)) as { player?: string; sport?: string; hold?: string; minPrice?: number } | null
+      const player = (body?.player || '').trim().slice(0, 60)
+      const sport = body?.sport === 'NBA' || body?.sport === 'MLB' || body?.sport === 'NFL' ? body.sport : null
+      const hold = body?.hold === 'slab' || body?.hold === 'raw' ? body.hold : null
+      if (!player || !sport || !hold) return json({ error: 'Player, sport, and Raw or Slabs are required' }, 400, cors)
+      try {
+        const result = await scanPlayerOpportunities(env, { player, sport, hold, minPrice: body?.minPrice })
+        return json(result, 200, cors)
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'Opportunity scan failed' }, 502, cors)
+      }
     }
 
     if (url.pathname === '/reprice' && request.method === 'POST') {
@@ -570,6 +603,20 @@ async function secretsEqual(a: string, b: string): Promise<boolean> {
   let diff = 0
   for (let i = 0; i < left.length; i += 1) diff |= left[i] ^ right[i]
   return diff === 0 && a.length === b.length
+}
+
+const opportunityHits = new Map<string, number[]>()
+
+function allowOpportunityRequest(ip: string): boolean {
+  const now = Date.now()
+  const recent = (opportunityHits.get(ip) ?? []).filter((stamp) => now - stamp < RATE_WINDOW_MS)
+  if (recent.length >= 90) {
+    opportunityHits.set(ip, recent)
+    return false
+  }
+  recent.push(now)
+  opportunityHits.set(ip, recent)
+  return true
 }
 
 function allowRequest(ip: string): boolean {
