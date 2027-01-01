@@ -72,7 +72,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     return emptyResult(request, DEALS_SETUP_REASON)
   }
 
-  const cacheKey = `opp-scan:v7:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
+  const cacheKey = `opp-scan:v8:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as OpportunityScanResult
@@ -111,7 +111,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
 
   // Per-card sold lookups are cached in one KV blob per player so later scans reuse them
   // and spend this request's fetch budget on cards that have not been looked up yet.
-  const blobKey = `opp-comps:v1:${request.sport}:${request.hold}:${request.player}`.toLowerCase()
+  const blobKey = `opp-comps:v2:${request.sport}:${request.hold}:${request.player}`.toLowerCase()
   type CompEntry = { at: number; sales: SoldSale[] }
   let blob: Record<string, CompEntry> = {}
   if (env.SLABORRAW_KV) {
@@ -179,7 +179,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
       : 'Listings were found, but none parsed to an exact year, set, and grade with known shipping.'
     else if (soldBlocked) {
       reason = 'Active listings loaded from the eBay Browse API, but sold comps could not be loaded right now.'
-    } else reason = 'No listing was under 3 or more exact sales from the last 90 days.'
+    } else reason = 'No listing was under 2 or more exact sales from the last 180 days.'
   }
 
   const result: OpportunityScanResult = {

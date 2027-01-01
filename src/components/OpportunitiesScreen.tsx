@@ -4,6 +4,7 @@ import { defaultPlayersFor, type OpportunitySport } from '../config/opportunityP
 import { addOpportunityPlayer, loadOpportunityPlayers, removeOpportunityPlayer } from '../lib/opportunities/players'
 import { fetchDealsFeed } from '../lib/api'
 import type { FeedSection, FeedTile, SportFeed } from '../../worker/src/dealsFeed'
+import { MIN_COMP_SALES } from '../../worker/src/opportunityDeals'
 import type { CardHold } from '../../worker/src/opportunityParse'
 import { CardImage } from './CardImage'
 import { Sheet } from './Sheet'
@@ -141,7 +142,7 @@ export function OpportunitiesScreen({ passcode, demoMode }: { passcode: string; 
     return source.map((section) => {
       const items = section.items.filter((tile) => {
         if (!keep(tile)) return false
-        if (section.id === 'underComps') return tile.discountPct != null && tile.discountPct >= minDiscount && tile.saleCount >= 3
+        if (section.id === 'underComps') return tile.discountPct != null && tile.discountPct >= minDiscount && tile.saleCount >= MIN_COMP_SALES
         return true
       })
       return { ...section, items, count: items.length }
@@ -247,7 +248,7 @@ export function OpportunitiesScreen({ passcode, demoMode }: { passcode: string; 
             </div>
           ) : (
             <p className="rounded-2xl bg-[#161c24] px-3 py-4 text-center text-sm text-slate-500">
-              {section.id === 'underComps' ? `No ${hold === 'slab' ? 'slab' : 'raw'} listing is at least ${minDiscount}% under 3 or more exact sales right now.` : 'Nothing here right now.'}
+              {section.id === 'underComps' ? `No ${hold === 'slab' ? 'slab' : 'raw'} listing is at least ${minDiscount}% under 2 or more exact sales from the last 180 days right now.` : 'Nothing here right now.'}
             </p>
           )}
         </section>
@@ -283,7 +284,7 @@ export function OpportunitiesScreen({ passcode, demoMode }: { passcode: string; 
                 {selected.compAverage != null && selected.discountPct != null ? (
                   <p className="mt-1 text-sm text-emerald-300">{selected.discountPct}% vs ${selected.compAverage.toFixed(2)} avg of {selected.saleCount} exact sales</p>
                 ) : (
-                  <p className="mt-1 text-xs text-slate-500">No exact sales comp (needs 3 or more real sales of this exact card).</p>
+                  <p className="mt-1 text-xs text-slate-500">No exact sales comp (needs 2 or more real sales of this exact card from the last 180 days).</p>
                 )}
               </div>
             </div>

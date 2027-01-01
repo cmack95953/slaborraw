@@ -25,7 +25,7 @@ export function OpportunityDetail({ deal, onClose }: { deal: OpportunityDeal | n
           ) : null}
           <div>
             <h3 className="text-sm font-semibold text-white">Recent exact sales</h3>
-            <p className="mt-1 text-xs text-slate-400">Same year, set, parallel, serial run, and grade. Last 90 days.</p>
+            <p className="mt-1 text-xs text-slate-400">Same year, set, parallel, serial run, and grade. Last 180 days.</p>
             <ul className="mt-2 space-y-2">
               {deal.sales.map((sale) => (
                 <li key={sale.url}>

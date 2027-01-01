@@ -4,8 +4,8 @@ import type { ActiveListing } from './ebayActiveHtml'
 import { sameExactCardTitle } from './exactTitleMatch'
 
 export const MIN_LISTING_TOTAL = 200
-export const MIN_COMP_SALES = 3
-export const COMP_WINDOW_DAYS = 90
+export const MIN_COMP_SALES = 2
+export const COMP_WINDOW_DAYS = 180
 export const DEFAULT_MIN_DISCOUNT = 20
 
 export interface OpportunitySale {

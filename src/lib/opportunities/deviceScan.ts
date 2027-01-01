@@ -1,6 +1,6 @@
 import { CapacitorHttp, registerPlugin } from '@capacitor/core'
 import { ebayPageBlocked, ebaySoldSearchUrl, parseEbaySoldHtml, soldQuery, soldQueryVariants, type SoldSale } from '../../../worker/src/soldComps'
-import { buildDeal, type OpportunityDeal } from '../../../worker/src/opportunityDeals'
+import { buildDeal, MIN_COMP_SALES, type OpportunityDeal } from '../../../worker/src/opportunityDeals'
 import { cardIdentityKey, soldGradeArg, soldSearchGradeSuffix, type ParsedListingCard } from '../../../worker/src/opportunityParse'
 import { isNativeApp } from '../native'
 import type { OpportunityScanResult } from '../../../worker/src/opportunities'
@@ -96,7 +96,7 @@ async function soldForCard(card: ParsedListingCard): Promise<{ sales: SoldSale[]
     const page = await fetchHtml(ebaySoldSearchUrl(query))
     if (page.blocked) return { sales, blocked: true, error: page.error }
     sales.push(...parseEbaySoldHtml(page.html))
-    if (sales.length >= 3) break
+    if (sales.length >= MIN_COMP_SALES) break
     await delay(400)
   }
   writeSoldCache(card, sales)
@@ -139,7 +139,7 @@ export async function completeSoldOnDevice(
       ? null
       : blocked
         ? (error || 'eBay challenged the phone sold-page fetch. Wait a few minutes, then refresh.')
-        : 'No listing was at least 20% under 3 or more exact sales from the last 90 days.',
+        : 'No listing was at least 20% under 2 or more exact sales from the last 180 days.',
   }
 }
 

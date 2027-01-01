@@ -9,7 +9,7 @@ import { soldGradeArg, type ParsedListingCard } from './opportunityParse'
 const FANATICS_SALES_URL = 'https://sales-history.api.fanaticscollect.com/sales-history/api/v1/pub/sales'
 const PAGE_SIZE = 50
 const MAX_PAGES = 1
-const WINDOW_DAYS = 90
+const WINDOW_DAYS = 180
 
 export interface FanaticsSalesResult {
   sales: SoldSale[]

@@ -1,6 +1,6 @@
 import { applicationToken, searchFeedListings, ebayProductionReady, type EbayBrowseEnv, type FeedListing } from './ebayBrowse'
 import { lookupExactEbaySales } from './exactEbaySold'
-import { qualifyingExactSales, averageSales, discountPct } from './opportunityDeals'
+import { qualifyingExactSales, averageSales, discountPct, MIN_COMP_SALES } from './opportunityDeals'
 import { parseListingCard, cardIdentityKey, exactCardLabel, type CardHold, type OpportunitySport, type ParsedListingCard } from './opportunityParse'
 import type { SoldSale, EbaySoldEnv } from './soldComps'
 
@@ -260,7 +260,7 @@ function tileFrom(listing: StoredListing, card: ParsedListingCard, sport: Opport
   const shipping = listing.shipping ?? 0
   const total = Math.round((listing.price + shipping) * 100) / 100
   const exact = sales ? qualifyingExactSales(sales, card, now, listing.title) : []
-  const average = exact.length >= 3 ? averageSales(exact) : null
+  const average = exact.length >= MIN_COMP_SALES ? averageSales(exact) : null
   const discount = average && average > 0 ? discountPct(total, average) : null
   return {
     id: listing.id,
@@ -309,7 +309,7 @@ export function buildSections(tiles: FeedTile[], now: number): FeedSection[] {
     })
   }
   const endingSoon = dedupe([...auctions].sort((a, b) => endMs(a) - endMs(b)))
-  const underComps = dedupe(live.filter((tile) => tile.discountPct != null && tile.discountPct > 0 && tile.saleCount >= 3).sort((a, b) => (b.discountPct ?? 0) - (a.discountPct ?? 0)))
+  const underComps = dedupe(live.filter((tile) => tile.discountPct != null && tile.discountPct > 0 && tile.saleCount >= MIN_COMP_SALES).sort((a, b) => (b.discountPct ?? 0) - (a.discountPct ?? 0)))
   const bidWars = dedupe([...auctions].sort((a, b) => (b.bidCount ?? 0) - (a.bidCount ?? 0) || endMs(a) - endMs(b)))
   const underRadar = dedupe(auctions.filter((tile) => (tile.bidCount ?? 0) <= 2).sort((a, b) => endMs(a) - endMs(b)))
   const rareFinds = dedupe(live.filter((tile) => {
@@ -390,7 +390,7 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
   const loadSport = async (sport: OpportunitySport) => {
     if (!listingsBySport.has(sport)) {
       listingsBySport.set(sport, await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} }))
-      compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v1:${sport}`, { cards: {} }))
+      compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} }))
       used += 2
     }
   }
@@ -429,7 +429,7 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
   outer: for (const sport of sportOrder) {
     if (!listingsBySport.has(sport)) {
       listingsBySport.set(sport, await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} }))
-      compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v1:${sport}`, { cards: {} }))
+      compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} }))
     }
     const blob = listingsBySport.get(sport)!
     const comps = compsBySport.get(sport)!
@@ -472,11 +472,11 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
     for (const [key, entry] of Object.entries(comps.cards)) {
       if (Date.now() - entry.at >= COMP_TTL_MS) delete comps.cards[key]
     }
-    await writeJson(env, `deals-feed:comps:v1:${sport}`, comps)
+    await writeJson(env, `deals-feed:comps:v2:${sport}`, comps)
   }
   for (const sport of FEED_SPORTS) {
     const listings = listingsBySport.get(sport) ?? await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} })
-    const comps = compsBySport.get(sport) ?? await readJson<CompsBlob>(env, `deals-feed:comps:v1:${sport}`, { cards: {} })
+    const comps = compsBySport.get(sport) ?? await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} })
     await rebuildSportFeed(env, sport, listings, comps, Date.now())
   }
   await writeJson(env, 'deals-feed:cursor:v1', { index, lastRunAt: Date.now(), lastError: error } satisfies CursorBlob)

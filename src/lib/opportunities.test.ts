@@ -60,13 +60,13 @@ describe('listing parse and exact comps', () => {
     expect(saleRejectReason('2017 Panini Prizm Patrick Mahomes Silver #269 PSA 10', mahomes, { grader: 'BGS', grade: '9.5' })).toBe('grade mismatch')
   })
 
-  it('requires 3 dated sales in 90 days and skips listings under $200', () => {
+  it('requires 2 dated sales in 180 days and skips listings under $200', () => {
     const now = Date.parse('2027-01-01T00:00:00Z')
     const sales = [
       sale(1000, '2026-12-20', '111111111111'),
       sale(980, '2026-12-10', '222222222222'),
       sale(1020, '2026-11-01', '333333333333'),
-      sale(400, '2026-08-01', '444444444444'),
+      sale(400, '2026-05-01', '444444444444'),
     ]
     expect(qualifyingExactSales(sales, mahomes, now)).toHaveLength(3)
     const listing = {
@@ -85,7 +85,8 @@ describe('listing parse and exact comps', () => {
     expect(deal?.discountPct).toBeGreaterThanOrEqual(20)
     expect(deal?.compAverage).toBe(1000)
     expect(buildDeal({ listing: { ...listing, price: 180, shipping: 10, title: listing.title }, card: mahomes, sport: 'NFL', sales, now })).toBeNull()
-    expect(buildDeal({ listing: { ...listing, title: '2017 Panini Prizm Patrick Mahomes Silver RC #269 PSA 10' }, card: mahomes, sport: 'NFL', sales: sales.slice(0, 2), now })).toBeNull()
+    expect(buildDeal({ listing: { ...listing, title: '2017 Panini Prizm Patrick Mahomes Silver RC #269 PSA 10' }, card: mahomes, sport: 'NFL', sales: sales.slice(0, 2), now })).not.toBeNull()
+    expect(buildDeal({ listing: { ...listing, title: '2017 Panini Prizm Patrick Mahomes Silver RC #269 PSA 10' }, card: mahomes, sport: 'NFL', sales: sales.slice(0, 1), now })).toBeNull()
   })
 
   it('filters serial, auto, rookie, discount, and price, then sorts auctions and BIN', () => {
