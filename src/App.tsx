@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Download, Home, LayoutGrid, Library, Rows3, ScanLine, Settings2 } from 'lucide-react'
+import { Download, Home, LayoutGrid, Library, Rows3, ScanLine, Settings2, Tag } from 'lucide-react'
 import { HomeScreen } from './components/HomeScreen'
+import { OpportunitiesScreen } from './components/OpportunitiesScreen'
 import { CardLookupPage } from './components/CardLookupPage'
 import { SettingsPanel } from './components/SettingsPanel'
 import { CardTile } from './components/CardTile'
@@ -52,7 +53,7 @@ export default function App() {
   const [settings, setSettings] = useState<RoiSettings>(() => loadSettings())
   const [queue, setQueue] = useState<QueueCard[]>([])
   const [history, setHistory] = useState<QueueCard[]>([])
-  const [tab, setTab] = useState<'home' | 'snap' | 'queue' | 'collection' | 'settings'>('home')
+  const [tab, setTab] = useState<'home' | 'snap' | 'queue' | 'collection' | 'settings' | 'opportunities'>('home')
   const [lookup, setLookup] = useState<null | {
     identification: CardIdentification
     imageUrl: string | null
@@ -1335,7 +1336,7 @@ export default function App() {
         />
       ) : null}
 
-      {tab !== 'snap' && tab !== 'home' && !reviewOpen ? (
+      {tab !== 'snap' && tab !== 'home' && tab !== 'opportunities' && !reviewOpen ? (
       <header className="glass sticky top-0 z-30 border-b border-white/5 px-4 pb-3 safe-top">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -1351,6 +1352,10 @@ export default function App() {
       <main className="px-4 pt-4">
         {demoMode ? (
           <p className="mb-3 rounded-2xl bg-amber-400/10 px-3 py-2 text-sm text-amber-100">EXAMPLE DATA — sample cards, not live comps.</p>
+        ) : null}
+
+        {tab === 'opportunities' ? (
+          <OpportunitiesScreen passcode={passcode || ''} demoMode={demoMode} />
         ) : null}
 
         {tab === 'collection' ? (
@@ -1424,9 +1429,10 @@ export default function App() {
 
       {tab !== 'snap' && !reviewOpen ? (
       <nav className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 px-3 pt-2 safe-bottom">
-        <div className="mx-auto grid max-w-lg grid-cols-4 gap-2">
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
           <TabButton active={tab === 'home'} label="Home" icon={<Home size={16} />} onClick={() => { setLookup(null); setTab('home') }} />
           <TabButton active={false} label="Scan" icon={<ScanLine size={16} />} onClick={() => setTab('snap')} />
+          <TabButton active={tab === 'opportunities'} label="Deals" ariaLabel="Opportunities" icon={<Tag size={16} />} onClick={() => setTab('opportunities')} />
           <TabButton active={tab === 'collection'} label="Collection" icon={<Library size={16} />} onClick={() => setTab('collection')} />
           <TabButton active={tab === 'settings'} label="Settings" icon={<Settings2 size={16} />} onClick={() => setTab('settings')} />
         </div>
@@ -1534,15 +1540,16 @@ export default function App() {
   )
 }
 
-function TabButton({ active, label, icon, onClick }: { active: boolean; label: string; icon: ReactNode; onClick: () => void }) {
+function TabButton({ active, label, ariaLabel, icon, onClick }: { active: boolean; label: string; ariaLabel?: string; icon: ReactNode; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex h-11 items-center justify-center gap-1 rounded-2xl text-xs font-semibold ${active ? 'bg-white text-slate-950' : 'text-slate-300'}`}
+      aria-label={ariaLabel || label}
+      className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 text-[10px] font-semibold leading-none tracking-tight ${active ? 'bg-white text-slate-950' : 'text-slate-300'}`}
     >
       {icon}
-      {label}
+      <span className="max-w-full px-0.5 text-center">{label}</span>
     </button>
   )
 }

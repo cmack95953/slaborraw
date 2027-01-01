@@ -16,7 +16,11 @@ Until the Worker is deployed, open [https://cmack95953.github.io/slaborraw/?demo
 
 The Worker never uses static price knowledge. Every analysis asks Grok to search live sources (eBay sold listings, 130point, PriceCharting, PSA Auction Prices, and current checklists).
 
-The app opens on **Home**. Search any card, look up a cert number, or tap **Scan cards**. The camera starts only on the Scan tab. Bottom navigation is Home, Scan, Collection, and Settings.
+The app opens on **Home**. Search any card, look up a cert number, or tap **Scan cards**. The camera starts only on the Scan tab. Bottom navigation is Home, Scan, Opportunities, Collection, and Settings.
+
+**Opportunities** finds NFL, NBA, and MLB cards of watched players listed on eBay at least 20% under recent exact sales of that same card. A comp is the average of at least 3 real sales from the last 90 days with the same year, set, parallel, serial run, and grade. Raw comps only use raw sales. PSA 10 comps only use PSA 10 sales. Listings under $200 including shipping are skipped. If those sales are missing, the card does not appear. The scanner never uses a multiplier, a nearby parallel, or an AI price.
+
+Default names live in [`src/config/opportunityPlayers.ts`](src/config/opportunityPlayers.ts). The tab can also add or remove players on the phone. Active listings use the eBay Browse API when `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` are set on the Worker. Those keys must be a production keyset for live eBay results. Sold comps use Marketplace Insights when that API is enabled on the keyset, otherwise the same eBay sold pages the rest of the app uses. eBay often blocks the Worker from those public pages; the iPhone app then fetches them with the existing on-device eBay lookup. The feed caches for 12 minutes and refreshes when the tab opens. Redeploy the Worker after pulling Opportunities changes.
 
 Cert lookup uses the PSA public API when `PSA_API_TOKEN` is set. A PSA token is optional: without it, the Worker reads the public cert page and can fall back to xAI web search. CGC, BGS/Beckett, SGC, and TAG use their public verification pages, then the same search fallback. Missing certs show **Cert not found**.
 
@@ -94,6 +98,16 @@ Prices refresh only when you tap **Refresh prices** in Collection or **Refresh p
 After pulling Worker changes, redeploy the Worker.
 
 `PSA_API_TOKEN` is optional. Generate it at [psacard.com/publicapi](https://www.psacard.com/publicapi) and store it with `npx wrangler secret put PSA_API_TOKEN`. PSA lookups work without the token, but the official API is more reliable. eBay listing images for manual adds use the existing `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` application keys.
+
+Opportunities needs those same application keys, from a **Production** keyset if you want live listings:
+
+```bash
+cd worker
+npx wrangler secret put EBAY_CLIENT_ID
+npx wrangler secret put EBAY_CLIENT_SECRET
+```
+
+`EBAY_CLIENT_ID` is the App ID. `EBAY_CLIENT_SECRET` is the Cert ID. `EBAY_RU_NAME` is only required for selling / Connect eBay, not for Opportunities search. Enable the Buy Browse API on the keyset. Marketplace Insights is optional and improves sold comps on the Worker.
 
 ## History sync
 
