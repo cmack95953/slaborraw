@@ -39,3 +39,7 @@ head_sampling_rate = 0.05
 [[kv_namespaces]]
 binding = "SLABORRAW_KV"
 id = "150f2deaa2cd4fadae4c391e401e00be"
+
+# Deals market feed: refresh listings, comps and ready feeds every 5 minutes.
+[triggers]
+crons = ["*/5 * * * *"]

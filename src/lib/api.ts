@@ -402,3 +402,17 @@ export async function scanOpportunityPlayer(
   if (!response.ok || !data) throw new ApiError(data?.error || 'Opportunity scan failed', response.status)
   return data
 }
+
+export async function fetchDealsFeed(
+  passcode: string,
+  sport: 'NFL' | 'NBA' | 'MLB',
+  signal?: AbortSignal,
+): Promise<import('../../worker/src/dealsFeed').SportFeed> {
+  const response = await fetch(`${API_URL}/feed?sport=${encodeURIComponent(sport)}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+    signal,
+  })
+  const data = (await response.json().catch(() => null)) as (import('../../worker/src/dealsFeed').SportFeed & { error?: string }) | null
+  if (!response.ok || !data) throw new ApiError(data?.error || 'Could not load the deals feed', response.status)
+  return data
+}

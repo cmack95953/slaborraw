@@ -23,6 +23,7 @@ import {
 } from './ebay'
 import { probeEbayBrowse } from './ebayBrowse'
 import { scanPlayerOpportunities } from './opportunities'
+import { readSportFeed, runFeedStep, buildSections, type SportFeed, type FeedTile } from './dealsFeed'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const MAX_IMAGE_CHARS = 2_800_000
@@ -47,6 +48,9 @@ interface Env {
 const hits = new Map<string, number[]>()
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runFeedStep(env).then(() => undefined))
+  },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const origin = request.headers.get('Origin')
     const cors = corsHeaders(origin, env)
@@ -269,6 +273,36 @@ export default {
       const cards = env.XAI_API_KEY ? await lookupChecklistCard(env, set, number, sport, player) : []
       if (env.SLABORRAW_KV && cards.length) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(cards), { expirationTtl: 60 * 60 * 24 * 14 })
       return json({ cards }, 200, cors)
+    }
+
+    if (url.pathname === '/feed' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const sportParam = url.searchParams.get('sport')
+      const sport = sportParam === 'NBA' || sportParam === 'MLB' || sportParam === 'NFL' ? sportParam : null
+      if (!sport) return json({ error: 'sport must be NFL, NBA or MLB' }, 400, cors)
+      const feed = await readSportFeed(env, sport)
+      if (!feed) return json({ sport, updatedAt: null, playersTotal: 0, playersCovered: 0, holds: { raw: { sections: [] }, slab: { sections: [] } } }, 200, cors)
+      // Drop auctions that ended or now fall outside the 6 hour window since the feed was built.
+      const now = Date.now()
+      const fresh: SportFeed = { ...feed, holds: { raw: { sections: [] }, slab: { sections: [] } } }
+      for (const hold of ['raw', 'slab'] as const) {
+        const tiles = new Map<string, FeedTile>()
+        for (const section of feed.holds[hold]?.sections ?? []) for (const tile of section.items) tiles.set(tile.id, tile)
+        fresh.holds[hold] = { sections: buildSections([...tiles.values()], now) }
+      }
+      return json(fresh, 200, cors)
+    }
+
+    if (url.pathname === '/feed/refresh' && request.method === 'POST') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      try {
+        const result = await runFeedStep(env)
+        return json(result, 200, cors)
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'Feed refresh failed' }, 502, cors)
+      }
     }
 
     if (url.pathname === '/opportunities/status' && request.method === 'GET') {

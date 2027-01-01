@@ -11,6 +11,9 @@ export interface ActiveListing {
   bidCount: number | null
   endsAt: string | null
   source: 'ebay'
+  seller?: string | null
+  sellerFeedbackPct?: number | null
+  sellerFeedbackScore?: number | null
 }
 
 function decode(text: string): string {

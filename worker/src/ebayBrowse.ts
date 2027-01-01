@@ -19,6 +19,7 @@ interface BrowseItem {
   image?: { imageUrl?: string }
   thumbnailImages?: Array<{ imageUrl?: string }>
   shippingOptions?: Array<{ shippingCost?: { value?: string }; shippingCostType?: string }>
+  seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number }
 }
 
 export function ebayBrowseConfigured(env: EbayBrowseEnv): boolean {
@@ -33,7 +34,7 @@ export function ebayProductionReady(env: EbayBrowseEnv): boolean {
   return ebayBrowseConfigured(env) && env.EBAY_ENV === 'production'
 }
 
-async function applicationToken(env: EbayBrowseEnv): Promise<string | null> {
+export async function applicationToken(env: EbayBrowseEnv): Promise<string | null> {
   if (!ebayBrowseConfigured(env)) return null
   const host = ebayBrowseHost(env)
   try {
@@ -83,6 +84,9 @@ function listingFromItem(item: BrowseItem, format: 'auction' | 'bin'): ActiveLis
     bidCount: item.bidCount ?? (format === 'auction' ? 0 : null),
     endsAt: item.itemEndDate ?? null,
     source: 'ebay',
+    seller: item.seller?.username ?? null,
+    sellerFeedbackPct: item.seller?.feedbackPercentage != null ? Number(item.seller.feedbackPercentage) : null,
+    sellerFeedbackScore: item.seller?.feedbackScore ?? null,
   }
 }
 
@@ -138,4 +142,57 @@ export async function probeEbayBrowse(env: EbayBrowseEnv): Promise<{ configured:
   const token = await applicationToken(env)
   if (!token) return { configured: true, ok: false, error: 'eBay application token failed' }
   return { configured: true, ok: true, error: null }
+}
+
+export interface FeedListing extends ActiveListing {
+  seller?: string | null
+  sellerFeedbackPct?: number | null
+  sellerFeedbackScore?: number | null
+}
+
+function ebayDate(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, '.000Z')
+}
+
+/** Feed search: up to 200 listings. Auctions are limited to those ending within the window and sorted ending soonest. */
+export async function searchFeedListings(
+  env: EbayBrowseEnv,
+  token: string,
+  query: string,
+  format: 'auction' | 'bin',
+  options: { minPrice?: number; endsBeforeMs?: number; nowMs?: number } = {},
+): Promise<{ listings: FeedListing[]; error: string | null }> {
+  const minPrice = options.minPrice ?? 200
+  const filters = [
+    'priceCurrency:USD',
+    `price:[${minPrice}..]`,
+    format === 'auction' ? 'buyingOptions:{AUCTION}' : 'buyingOptions:{FIXED_PRICE}',
+    'deliveryCountry:US',
+  ]
+  if (format === 'auction' && options.endsBeforeMs) {
+    filters.push(`itemEndDate:[${ebayDate(options.nowMs ?? Date.now())}..${ebayDate(options.endsBeforeMs)}]`)
+  }
+  const params = new URLSearchParams({ q: query, limit: '200', filter: filters.join(','), category_ids: '212' })
+  if (format === 'auction') params.set('sort', 'endingSoonest')
+  try {
+    const response = await fetch(`${ebayBrowseHost(env)}/buy/browse/v1/item_summary/search?${params}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US',
+        'X-EBAY-C-ENDUSERCTX': 'contextualLocation=country%3DUS%2Czip%3D10001',
+      },
+    })
+    if (!response.ok) {
+      const body = await response.text()
+      return { listings: [], error: `eBay Browse API failed (${response.status}) ${body.slice(0, 120)}` }
+    }
+    const data = (await response.json()) as { itemSummaries?: BrowseItem[] }
+    const listings = (data.itemSummaries ?? []).flatMap((item) => {
+      const listing = listingFromItem(item, format) as FeedListing | null
+      return listing ? [listing] : []
+    })
+    return { listings, error: null }
+  } catch (error) {
+    return { listings: [], error: error instanceof Error ? error.message : 'eBay Browse API request failed' }
+  }
 }

@@ -72,7 +72,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     return emptyResult(request, DEALS_SETUP_REASON)
   }
 
-  const cacheKey = `opp-scan:v6:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
+  const cacheKey = `opp-scan:v7:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as OpportunityScanResult
@@ -89,7 +89,12 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     return emptyResult(request, browseBin.error || browseAuction.error || 'eBay Browse API returned no listings')
   }
 
-  const listings = [...browseBin.listings, ...browseAuction.listings]
+  const scanNow = Date.now()
+  const listings = [...browseBin.listings, ...browseAuction.listings].filter((listing) => {
+    if (listing.format !== 'auction') return true
+    const end = listing.endsAt ? Date.parse(listing.endsAt) : Number.NaN
+    return Number.isFinite(end) && end > scanNow && end <= scanNow + 6 * 60 * 60 * 1000
+  })
   const parsed = listings.flatMap((listing) => {
     const card = parseCandidate(listing, request.player, request.sport, request.hold)
     if (!card) return []
@@ -158,7 +163,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
   for (const item of parsed) {
     const sold = salesByKey.get(cardIdentityKey(item.card))
     if (!sold) continue
-    const deal = buildDeal({ listing: item.listing, card: item.card, sport: request.sport, sales: sold.sales })
+    const deal = buildDeal({ listing: item.listing, card: item.card, sport: request.sport, sales: sold.sales, minDiscount: 0.1 })
     if (deal) deals.push(deal)
   }
 
@@ -174,7 +179,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
       : 'Listings were found, but none parsed to an exact year, set, and grade with known shipping.'
     else if (soldBlocked) {
       reason = 'Active listings loaded from the eBay Browse API, but sold comps could not be loaded right now.'
-    } else reason = 'No listing was at least 20% under 3 or more exact sales from the last 90 days.'
+    } else reason = 'No listing was under 3 or more exact sales from the last 90 days.'
   }
 
   const result: OpportunityScanResult = {
