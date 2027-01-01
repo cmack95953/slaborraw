@@ -389,7 +389,15 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
   const dirtyComps = new Set<OpportunitySport>()
   const loadSport = async (sport: OpportunitySport) => {
     if (!listingsBySport.has(sport)) {
-      listingsBySport.set(sport, await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} }))
+      const loaded = await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} })
+      for (const [name, entry] of Object.entries(loaded.players)) {
+        const kept = entry.listings.filter((listing) => listing.shipping != null && parseListingCard(listing.title, name, sport))
+        if (kept.length !== entry.listings.length) {
+          entry.listings = kept
+          dirtyListings.add(sport)
+        }
+      }
+      listingsBySport.set(sport, loaded)
       compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} }))
       used += 2
     }
@@ -414,7 +422,9 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
       for (const listing of [...auctions.listings, ...bins.listings]) {
         if (!merged.has(listing.id)) merged.set(listing.id, { ...listing, player: job.player })
       }
-      listingsBySport.get(job.sport)!.players[job.player] = { at: Date.now(), listings: [...merged.values()].slice(0, 300) }
+      // Keep only listings the feed can use (known shipping, parses to a card) so the stored blobs stay small.
+      const usable = [...merged.values()].filter((listing) => listing.shipping != null && parseListingCard(listing.title, job.player, job.sport))
+      listingsBySport.get(job.sport)!.players[job.player] = { at: Date.now(), listings: usable.slice(0, 300) }
       dirtyListings.add(job.sport)
     }
     processed.push(`${job.sport}:${job.player}`)
@@ -474,7 +484,10 @@ export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; 
     }
     await writeJson(env, `deals-feed:comps:v2:${sport}`, comps)
   }
-  for (const sport of FEED_SPORTS) {
+  // Rebuild only sports touched this run (plus one rotating sport) to stay within the CPU limit.
+  const rebuild = new Set<OpportunitySport>([...dirtyListings, ...dirtyComps])
+  rebuild.add(FEED_SPORTS[index % FEED_SPORTS.length]!)
+  for (const sport of rebuild) {
     const listings = listingsBySport.get(sport) ?? await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} })
     const comps = compsBySport.get(sport) ?? await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} })
     await rebuildSportFeed(env, sport, listings, comps, Date.now())
