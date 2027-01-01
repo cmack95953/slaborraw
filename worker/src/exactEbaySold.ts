@@ -9,10 +9,11 @@ import {
   type SoldSale,
 } from './soldComps'
 import { soldGradeArg, soldSearchGradeSuffix, type ParsedListingCard } from './opportunityParse'
+import { lookupFanaticsSales, type FetchBudget } from './fanaticsSold'
 
 export interface ExactSoldResult {
   sales: SoldSale[]
-  source: 'ebay-insights' | 'ebay-sold-page' | 'none'
+  source: 'ebay-insights' | 'ebay-sold-page' | 'fanatics-sales' | 'none'
   blocked: boolean
   error: string | null
 }
@@ -88,17 +89,20 @@ export async function lookupExactEbaySales(
   card: SoldCard,
   env: EbaySoldEnv,
   parsed?: ParsedListingCard,
+  budget?: FetchBudget,
 ): Promise<ExactSoldResult> {
   const queries = queryFor(card, parsed)
   const grade = parsed ? soldGradeArg(parsed) : 'raw'
-  const cacheKey = `opp-sold:v2:${typeof grade === 'string' ? grade : `${grade.grader}${grade.grade}`}:${queries[0]}`.toLowerCase()
-  const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
+  const cacheKey = `opp-sold:v3:${typeof grade === 'string' ? grade : `${grade.grader}${grade.grade}`}:${queries[0]}`.toLowerCase()
+  // Deals (parsed cards) cache comps in one blob per player instead, to stay under the subrequest limit.
+  const cached = env.SLABORRAW_KV && !parsed ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsedCache = JSON.parse(cached) as ExactSoldResult
     if (parsedCache.sales?.length) return parsedCache
   }
 
-  const insights = env.EBAY_ENV === 'production' ? await insightsSales(queries[0]!, env) : null
+  // Marketplace Insights is not granted to this keyset (403), so Deals skips that call to save subrequests.
+  const insights = env.EBAY_ENV === 'production' && !parsed ? await insightsSales(queries[0]!, env) : null
   if (insights?.length) {
     const matched = keepExact(insights, card, grade)
     if (matched.length) {
@@ -108,7 +112,18 @@ export async function lookupExactEbaySales(
     }
   }
 
-  // Public sold pages block Cloudflare and other cloud IPs. Do not scrape them from the Worker.
+  // Public eBay sold pages block Cloudflare and other cloud IPs. Do not scrape them from the Worker.
+  // Fanatics Collect publishes real completed sales (title, price, date) and is reachable from the Worker.
+  if (parsed) {
+    const fanatics = await lookupFanaticsSales(parsed, budget)
+    if (fanatics.ok) {
+      const matched = keepExact(fanatics.sales, card, grade)
+      const found: ExactSoldResult = { sales: matched, source: matched.length ? 'fanatics-sales' : 'none', blocked: false, error: null }
+      if (matched.length && env.SLABORRAW_KV && !parsed) await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 6 })
+      return found
+    }
+  }
+
   return {
     sales: [],
     source: 'none',

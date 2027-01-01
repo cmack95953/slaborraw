@@ -1,6 +1,7 @@
 import { saleRejectReason, sortRecentSales, type SoldSale } from './soldComps'
 import { cardIdentityKey, parseListingCard, soldGradeArg, type CardHold, type OpportunitySport, type ParsedListingCard } from './opportunityParse'
 import type { ActiveListing } from './ebayActiveHtml'
+import { sameExactCardTitle } from './exactTitleMatch'
 
 export const MIN_LISTING_TOTAL = 200
 export const MIN_COMP_SALES = 3
@@ -76,11 +77,12 @@ export function salesInWindow(sales: SoldSale[], now = Date.now(), days = COMP_W
   })
 }
 
-export function qualifyingExactSales(sales: SoldSale[], card: ParsedListingCard, now = Date.now()): SoldSale[] {
+export function qualifyingExactSales(sales: SoldSale[], card: ParsedListingCard, now = Date.now(), listingTitle?: string): SoldSale[] {
   const grade = soldGradeArg(card)
   const seen = new Set<string>()
   const kept = sales.filter((sale) => {
     if (saleRejectReason(sale.title, card, grade)) return false
+    if (listingTitle && !sameExactCardTitle(listingTitle, sale.title, card.playerOrPokemon)) return false
     const key = sale.url.match(/\/itm\/(?:[^/?#]+\/)?(\d+)/)?.[1] ?? `${sale.url}|${sale.price}|${sale.soldAt ?? ''}`
     if (seen.has(key)) return false
     seen.add(key)
@@ -109,7 +111,7 @@ export function buildDeal(options: {
 }): OpportunityDeal | null {
   const total = listingTotal(options.listing)
   if (total == null || total < MIN_LISTING_TOTAL) return null
-  const sales = qualifyingExactSales(options.sales, options.card, options.now)
+  const sales = qualifyingExactSales(options.sales, options.card, options.now, options.listing.title)
   if (sales.length < MIN_COMP_SALES) return null
   const average = averageSales(sales)
   if (average == null) return null

@@ -1,5 +1,6 @@
 import { searchBrowseListings, ebayProductionReady, type EbayBrowseEnv } from './ebayBrowse'
 import { lookupExactEbaySales } from './exactEbaySold'
+import type { SoldSale } from './soldComps'
 import { buildDeal, parseCandidate, type OpportunityDeal } from './opportunityDeals'
 import { cardIdentityKey, type CardHold, type OpportunitySport, type ParsedListingCard } from './opportunityParse'
 import type { ActiveListing } from './ebayActiveHtml'
@@ -35,6 +36,10 @@ export interface OpportunityScanResult {
 
 export const DEALS_SETUP_REASON = 'Deals needs production eBay Browse API keys on the Worker. Create a Production keyset at developer.ebay.com → Application Keys, store the App ID as EBAY_CLIENT_ID and the Cert ID as EBAY_CLIENT_SECRET, set EBAY_ENV=production, then redeploy the Worker. Public eBay search pages block the Worker and cloud IPs, so the phone should not scrape 40 players.'
 
+const MAX_COMP_CARDS = 80
+/** Fanatics fetches allowed per scan. The Worker gets 50 subrequests: eBay token + search twice, KV read/write. */
+const MAX_COMP_FETCHES = 40
+
 const SPORT_WORD: Record<OpportunitySport, string> = {
   NFL: 'football',
   NBA: 'basketball',
@@ -67,7 +72,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     return emptyResult(request, DEALS_SETUP_REASON)
   }
 
-  const cacheKey = `opp-scan:v2:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
+  const cacheKey = `opp-scan:v6:${request.sport}:${request.hold}:${request.player}:${minPrice}`.toLowerCase()
   const cached = env.SLABORRAW_KV ? await env.SLABORRAW_KV.get(cacheKey) : null
   if (cached) {
     const parsed = JSON.parse(cached) as OpportunityScanResult
@@ -96,12 +101,57 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
   const unique = new Map<string, ParsedListingCard>()
   for (const item of parsed) {
     const key = cardIdentityKey(item.card)
-    if (!unique.has(key) && unique.size < 6) unique.set(key, item.card)
+    if (!unique.has(key) && unique.size < MAX_COMP_CARDS) unique.set(key, item.card)
   }
 
+  // Per-card sold lookups are cached in one KV blob per player so later scans reuse them
+  // and spend this request's fetch budget on cards that have not been looked up yet.
+  const blobKey = `opp-comps:v1:${request.sport}:${request.hold}:${request.player}`.toLowerCase()
+  type CompEntry = { at: number; sales: SoldSale[] }
+  let blob: Record<string, CompEntry> = {}
+  if (env.SLABORRAW_KV) {
+    try {
+      const raw = await env.SLABORRAW_KV.get(blobKey)
+      if (raw) blob = JSON.parse(raw) as Record<string, CompEntry>
+    } catch {
+      blob = {}
+    }
+  }
+  const COMP_TTL_MS = 6 * 60 * 60 * 1000
   const salesByKey = new Map<string, Awaited<ReturnType<typeof lookupExactEbaySales>>>()
+  const budget = { used: 0, max: MAX_COMP_FETCHES }
+  let compsIncomplete = false
+  let blobDirty = false
+  const nowMs = Date.now()
   for (const [key, card] of unique) {
-    salesByKey.set(key, await lookupExactEbaySales(card, env, card))
+    const hit = blob[key]
+    if (hit && nowMs - hit.at < COMP_TTL_MS) {
+      salesByKey.set(key, { sales: hit.sales, source: hit.sales.length ? 'fanatics-sales' : 'none', blocked: false, error: null })
+      continue
+    }
+    if (budget.used >= budget.max) {
+      compsIncomplete = true
+      continue
+    }
+    const before = budget.used
+    const sold = await lookupExactEbaySales(card, env, card, budget)
+    if (budget.used === before && sold.blocked) compsIncomplete = true
+    salesByKey.set(key, sold)
+    if (!sold.blocked) {
+      blob[key] = { at: nowMs, sales: sold.sales.slice(0, 40) }
+      blobDirty = true
+    }
+  }
+  if (env.SLABORRAW_KV && blobDirty) {
+    const pruned: Record<string, CompEntry> = {}
+    for (const [key, entry] of Object.entries(blob)) {
+      if (nowMs - entry.at < COMP_TTL_MS) pruned[key] = entry
+    }
+    try {
+      await env.SLABORRAW_KV.put(blobKey, JSON.stringify(pruned), { expirationTtl: 60 * 60 * 6 })
+    } catch {
+      // Cache is best effort.
+    }
   }
 
   const deals: OpportunityDeal[] = []
@@ -123,12 +173,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
       ? 'Listings were found, but eBay did not return shipping, or none parsed to an exact year, set, and grade.'
       : 'Listings were found, but none parsed to an exact year, set, and grade with known shipping.'
     else if (soldBlocked) {
-      reason = 'Active listings loaded from the eBay Browse API, but sold comps are not available on the Worker. Marketplace Insights is a restricted eBay API. On iPhone, SlabOrRaw can fetch a few sold pages for these exact cards.'
-      fallback = 'sold'
-      for (const item of parsed) {
-        if (pending.length >= 6) break
-        if (!pending.some((entry) => cardIdentityKey(entry.card) === cardIdentityKey(item.card))) pending.push(item)
-      }
+      reason = 'Active listings loaded from the eBay Browse API, but sold comps could not be loaded right now.'
     } else reason = 'No listing was at least 20% under 3 or more exact sales from the last 90 days.'
   }
 
@@ -145,7 +190,7 @@ export async function scanPlayerOpportunities(env: OpportunityScanEnv, request: 
     pending,
     cached: false,
   }
-  if (env.SLABORRAW_KV && listings.length) {
+  if (env.SLABORRAW_KV && listings.length && !compsIncomplete) {
     await env.SLABORRAW_KV.put(cacheKey, JSON.stringify(result), { expirationTtl: 12 * 60 })
   }
   return result
