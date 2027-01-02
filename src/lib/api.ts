@@ -1,5 +1,5 @@
 import { API_URL, PASSCODE_HEADER } from '../config'
-import type { AnalyzeRequest, AnalyzeStage, CardAnalysis, CardIdentification } from '../types'
+import type { AnalyzeRequest, AnalyzeStage, CardAnalysis, CardIdentification, SetCandidate } from '../types'
 
 export class ApiError extends Error {
   status: number
@@ -116,6 +116,19 @@ export interface CertLookup {
   imageUrl: string | null
   source: string
   error?: string
+}
+
+export async function searchHedgeCards(passcode: string, query: string, sport?: string): Promise<SetCandidate[]> {
+  const q = query.trim()
+  if (q.length < 2) return []
+  const params = new URLSearchParams({ q })
+  if (sport && sport !== 'Other') params.set('sport', sport)
+  const response = await fetch(`${API_URL}/cards/hedge-search?${params.toString()}`, {
+    headers: { [PASSCODE_HEADER]: passcode },
+  })
+  if (!response.ok) return []
+  const data = (await response.json().catch(() => null)) as { candidates?: SetCandidate[] } | null
+  return data?.candidates ?? []
 }
 
 export async function searchCards(passcode: string, q: string): Promise<SearchCard[]> {
@@ -266,10 +279,6 @@ export async function publishEbayListing(passcode: string, syncKey: string, list
 }
 
 export async function repriceCard(passcode: string, identification: CardIdentification): Promise<CardAnalysis['comps'] & { sales?: RecentSale[]; source?: string }> {
-  const { priceOnDevice, recordWorkerPricingDebug, deviceDebugGrades } = await import('./deviceSold')
-  const device = await priceOnDevice(identification)
-  if (device) return device
-  const deviceGrades = deviceDebugGrades()
   const response = await fetch(`${API_URL}/reprice`, {
     method: 'POST',
     headers: {
@@ -280,9 +289,7 @@ export async function repriceCard(passcode: string, identification: CardIdentifi
   })
   const data = (await response.json().catch(() => null)) as { comps?: CardAnalysis['comps'] & { sales?: RecentSale[]; source?: string }; error?: string } | null
   if (!response.ok || !data?.comps) throw new ApiError(data?.error || 'Pricing failed. Tap Retry.', response.status)
-  const source = data.comps.source === 'ebay-insights' ? 'eBay sold' : data.comps.raw.saleCount ? 'eBay sold (via search)' : undefined
-  const workerDebug = (data.comps as { debug?: import('./deviceSold').WorkerPricingDebug[] }).debug
-  recordWorkerPricingDebug(identification, (data.comps.sales ?? []) as Array<{ title: string; price: number; soldAt: string | null; url: string; platform: string }>, source ?? data.comps.source ?? 'worker', workerDebug, deviceGrades)
+  const source = data.comps.source || 'Card Hedge'
   return { ...data.comps, source }
 }
 
@@ -390,7 +397,7 @@ export async function fetchOpportunityStatus(passcode: string): Promise<Opportun
 
 export async function scanOpportunityPlayer(
   passcode: string,
-  body: { player: string; sport: 'NFL' | 'NBA' | 'MLB'; hold: 'raw' | 'slab'; minPrice?: number },
+  body: { player: string; sport: 'NFL' | 'NBA' | 'MLB' | 'Pokemon'; hold: 'raw' | 'slab'; minPrice?: number },
 ): Promise<import('../../worker/src/opportunities').OpportunityScanResult> {
   const response = await fetch(`${API_URL}/opportunities/scan`, {
     method: 'POST',
@@ -405,7 +412,7 @@ export async function scanOpportunityPlayer(
 
 export async function fetchDealsFeed(
   passcode: string,
-  sport: 'NFL' | 'NBA' | 'MLB',
+  sport: 'NFL' | 'NBA' | 'MLB' | 'Pokemon',
   signal?: AbortSignal,
 ): Promise<import('../../worker/src/dealsFeed').SportFeed> {
   const response = await fetch(`${API_URL}/feed?sport=${encodeURIComponent(sport)}`, {

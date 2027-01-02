@@ -7,8 +7,9 @@ import { coverCrop, fitGuide } from '../lib/cardFrame'
 import { cleanCardField, fullSetName, needsSetCheck, scanHeader } from '../lib/cardLabel'
 import { captureVideoFrame, languageBadge, openRearCamera, setTorch, setZoom, shutterFeedback, stopCamera } from '../lib/liveCamera'
 import { ensureCameraPermission } from '../lib/native'
-import { formatMoney } from '../lib/roi'
-import type { QueueCard, RawCondition } from '../types'
+import { computeRoi, formatMoney } from '../lib/roi'
+import { computeVerdict } from '../lib/verdict'
+import type { QueueCard, RawCondition, RoiSettings } from '../types'
 import { TraitBadges } from './TraitBadges'
 
 const SHORT_CONDITIONS: Array<{ value: RawCondition | 'graded'; label: string }> = [
@@ -49,6 +50,7 @@ export function ScanScreen({
   onSetLock,
   onUnlockSet,
   hint,
+  settings,
 }: {
   cards: QueueCard[]
   slabMode: boolean
@@ -79,6 +81,7 @@ export function ScanScreen({
   onSetLock?: () => void
   onUnlockSet?: () => void
   hint?: string | null
+  settings: RoiSettings
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
@@ -176,7 +179,7 @@ export function ScanScreen({
   const current = cards[index] ?? null
 
   return (
-    <div className="fixed inset-0 z-40 flex h-[100dvh] flex-col overflow-hidden bg-[#0b1220] text-white">
+    <div className="fixed inset-0 z-40 flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-[#0b1220] text-white">
       <div ref={viewRef} className="scan-camera" onClick={() => void snap()}>
         <video ref={videoRef} playsInline muted autoPlay />
         <div className="pointer-events-none absolute inset-0">
@@ -294,6 +297,7 @@ export function ScanScreen({
               onQuantity={(quantity) => onQuantity(current.id, quantity)}
               onSolds={() => onSolds(current.id)}
               onVariant={() => onVariant(current.id)}
+              settings={settings}
             />
             <div className="mt-2 flex justify-center gap-1">
               {cards.map((card, cardIndex) => (
@@ -328,6 +332,7 @@ function ScanResult({
   onEditSet,
   onConfirmBack,
   onPricingDebug,
+  settings,
 }: {
   card: QueueCard
   fastMode: boolean
@@ -343,6 +348,7 @@ function ScanResult({
   onQuantity: (quantity: number) => void
   onSolds: () => void
   onVariant: () => void
+  settings: RoiSettings
 }) {
   const id = card.analysis?.identification ?? card.previewIdentification
   const pending = !id && (card.status === 'queued' || card.status === 'analyzing')
@@ -406,26 +412,57 @@ function ScanResult({
   }
 
   if (card.previewIdentification?.candidateSets?.length && card.previewIdentification.setConfidence !== 'high' && !card.analysis) {
+    const cands = card.previewIdentification.candidateSets
+    const top = cands[0]!
+    const slabTag = card.previewIdentification.slabbed && card.previewIdentification.grader
+      ? `${card.previewIdentification.grader} ${card.previewIdentification.grade ?? ''}`.trim()
+      : null
     return (
-      <div className="flex gap-3">
-        <div className="relative h-[88px] w-[62px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
-          {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+      <div className="space-y-2">
+        <div className="flex items-start gap-2.5">
+          <div className="relative h-[78px] w-[56px] shrink-0 overflow-hidden rounded-xl bg-[#1e293b]">
+            {card.images[0] ? <img src={card.images[0]} alt="" className="h-full w-full object-cover" /> : null}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-sm font-semibold text-white">{top.player || cleanCardField(card.previewIdentification.playerOrPokemon) || 'Pick exact card'}</p>
+              <button type="button" onClick={onRemove} aria-label="Delete scan" className="shrink-0 text-slate-400"><X size={16} /></button>
+            </div>
+            <p className="truncate text-xs text-teal-200">
+              {top.setName}{top.cardNumber ? ` · #${top.cardNumber}` : ''}{top.officialParallel ? ` · ${top.officialParallel}` : ' · Base'}
+              {slabTag ? ` · ${slabTag}` : ''}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => onPickSet(top)} className="h-8 flex-1 rounded-full bg-teal-300 px-3 text-xs font-bold text-slate-950">
+                Confirm & Price
+              </button>
+              <button type="button" onClick={onEditSet} className="h-8 rounded-full border border-white/15 px-3 text-xs font-semibold text-white">
+                Change
+              </button>
+            </div>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-white">{cleanCardField(card.previewIdentification.playerOrPokemon) || 'Unconfirmed set'}</p>
-          <p className="mt-1 text-xs text-amber-200">Unconfirmed</p>
-          <div className="mt-2 flex flex-wrap gap-1">
-            {card.previewIdentification.candidateSets.slice(0, 3).map((candidate) => (
-              <button key={candidate.label} type="button" onClick={() => onPickSet(candidate)} className="rounded-full bg-white/10 px-2 py-1 text-[11px] text-white">
-                {candidate.label}
+        {cands.length > 1 ? (
+          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+            {cands.slice(0, 6).map((candidate) => (
+              <button
+                key={candidate.cardId || candidate.label}
+                type="button"
+                onClick={() => onPickSet(candidate)}
+                className="flex w-[168px] shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-1.5 text-left active:bg-white/15"
+              >
+                <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md bg-[#1e293b]">
+                  {candidate.imageUrl ? <img src={candidate.imageUrl} alt="" className="h-full w-full object-cover" /> : null}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[11px] font-semibold text-white">{candidate.player || candidate.label}</p>
+                  <p className="truncate text-[10px] text-slate-300">{candidate.setName}{candidate.cardNumber ? ` #${candidate.cardNumber}` : ''}</p>
+                  <p className="truncate text-[10px] font-semibold text-teal-200">{candidate.officialParallel || 'Base'}</p>
+                </div>
               </button>
             ))}
           </div>
-          <div className="mt-2 flex gap-2">
-            <button type="button" onClick={onEdit} className="h-9 rounded-full border border-white/15 px-3 text-xs font-semibold">Search</button>
-            <button type="button" onClick={onRemove} className="h-9 rounded-full bg-rose-500/20 px-3 text-xs font-semibold text-rose-100">Remove</button>
-          </div>
-        </div>
+        ) : null}
       </div>
     )
   }
@@ -533,6 +570,26 @@ function ScanResult({
           )
         })}
       </div>
+      {!card.pricePending && card.analysis ? (() => {
+        const roi = computeRoi(card.analysis, settings)
+        const verdict = computeVerdict(card.analysis, roi, card.pregrade, settings)
+        const tone = verdict.kind === 'GRADE'
+          ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/30'
+          : verdict.kind === 'BORDERLINE'
+            ? 'bg-amber-400/20 text-amber-200 border-amber-400/30'
+            : 'bg-slate-400/15 text-slate-200 border-white/10'
+        const fmt = (n: number | null) => n == null ? null : (n >= 0 ? `+${Math.round(n)}` : `-${Math.abs(Math.round(n))}`)
+        const n10 = fmt(roi.netPsa10)
+        const n9 = fmt(roi.netPsa9)
+        return (
+          <div className={`mt-1.5 flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] ${tone}`}>
+            <span className="font-bold">{verdict.label}</span>
+            <span className="truncate text-right opacity-90">
+              {n10 ? `PSA 10 ${n10}` : ''}{n10 && n9 ? ' · ' : ''}{n9 ? `PSA 9 ${n9}` : ''}
+            </span>
+          </div>
+        )
+      })() : null}
       {!card.pricePending && marketPrice(card) == null && !gradePriceLoading(card, 'raw') ? (
         <a href={id ? ebaySoldUrl(tightCardQuery(id)) : 'https://www.ebay.com/sch/i.html?LH_Sold=1'} target="_blank" rel="noopener noreferrer" className="mt-1 block text-[11px] text-teal-200">No sales found</a>
       ) : !card.pricePending ? (

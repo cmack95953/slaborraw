@@ -71,6 +71,9 @@ export const cardAnalysisSchema = z.object({
       color: z.string().nullable(),
       refractorPattern: z.string().nullable(),
     }).nullable().optional(),
+    hedgeCardId: z.string().nullable().optional(),
+    hedgeCert: z.string().nullable().optional(),
+    hedgeGrader: z.string().nullable().optional(),
     candidateSets: z.array(z.object({
       label: z.string(),
       year: z.string(),
@@ -80,6 +83,11 @@ export const cardAnalysisSchema = z.object({
       cardNumber: z.string(),
       officialParallel: z.string().nullable(),
       printRun: z.string().nullable(),
+      cardId: z.string().optional(),
+      imageUrl: z.string().nullable().optional(),
+      player: z.string().optional(),
+      description: z.string().optional(),
+      sportOrCategory: sportSchema.optional(),
     })).default([]),
   }),
   psaEntryString: z.string(),
@@ -131,6 +139,7 @@ export const analyzeRequestSchema = z.object({
     label: z.string().max(80),
   })).max(20).optional(),
   backScan: z.boolean().optional(),
+  slabMode: z.boolean().optional(),
 })
 
 const PRICE_COMP_JSON_SCHEMA = {

@@ -65,6 +65,9 @@ export interface CardIdentification {
   verificationSources?: string[]
   team?: string
   uniformLevel?: 'pro' | 'college' | 'unknown'
+  hedgeCardId?: string | null
+  hedgeCert?: string | null
+  hedgeGrader?: string | null
   candidateSets?: SetCandidate[]
   manualVerified?: boolean
   decisionSteps?: DecisionSteps | null
@@ -79,6 +82,11 @@ export interface SetCandidate {
   cardNumber: string
   officialParallel: string | null
   printRun: string | null
+  cardId?: string
+  imageUrl?: string | null
+  player?: string
+  description?: string
+  sportOrCategory?: SportOrCategory
 }
 
 export interface CardVariant {
@@ -214,4 +222,5 @@ export interface AnalyzeRequest {
   sessionSets?: Array<{ year: string; manufacturer: string; setName: string; sport: string; label: string; count: number }>
   cueMappings?: Array<{ cues: string; year: string; manufacturer: string; setName: string; sport: string; label: string }>
   backScan?: boolean
+  slabMode?: boolean
 }

@@ -44,6 +44,7 @@ const SPORT_WORD: Record<OpportunitySport, string> = {
   NFL: 'football',
   NBA: 'basketball',
   MLB: 'baseball',
+  Pokemon: 'pokemon card',
 }
 
 function searchQuery(player: string, sport: OpportunitySport, hold: CardHold): string {

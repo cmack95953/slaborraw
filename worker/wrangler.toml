@@ -3,16 +3,23 @@ main = "src/index.ts"
 compatibility_date = "2026-12-30"
 compatibility_flags = ["nodejs_compat"]
 
-# Identify uses the fast non-reasoning vision model. Research runs checklist + comps in parallel.
-# MODEL remains a fallback for RESEARCH_MODEL.
+# Identify uses Card Hedge official API. MODEL / RESEARCH_MODEL remain for pregrade/auxiliary tools.
 [vars]
 MODEL = "grok-4.20-0309-non-reasoning"
 IDENTIFY_MODEL = "grok-4.20-0309-non-reasoning"
 RESEARCH_MODEL = "grok-4.20-0309-non-reasoning"
 ALLOWED_ORIGINS = "https://cmack95953.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,capacitor://localhost,https://localhost"
-# sandbox until production keys are ready. Secrets, never committed:
-#   EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RU_NAME
 EBAY_ENV = "production"
+
+# Card Hedge plan limits (upgraded plan: 500/min, 200,000/day).
+# Easy to adjust here without code changes.
+CARDHEDGE_PER_MINUTE = "300"
+CARDHEDGE_PER_DAY = "150000"
+CARDHEDGE_OCR_PER_DAY = "2000"
+CARDHEDGE_SCAN_RESERVE_PER_MINUTE = "40"
+CARDHEDGE_FEED_PER_MINUTE = "260"
+CARDHEDGE_FEED_CALLS_PER_RUN = "18"
+DEALS_PLAYERS_PER_RUN = "3"
 
 [observability]
 enabled = true
@@ -26,20 +33,18 @@ enabled = true
 head_sampling_rate = 0.05
 
 # Secrets (do not put values here):
+#   npx wrangler secret put CARDHEDGER_API_KEY
 #   npx wrangler secret put XAI_API_KEY
 #   npx wrangler secret put APP_PASSCODE
 #   npx wrangler secret put EBAY_CLIENT_ID
 #   npx wrangler secret put EBAY_CLIENT_SECRET
 #   npx wrangler secret put EBAY_RU_NAME
 #   npx wrangler secret put PSA_API_TOKEN
-# PSA_API_TOKEN is optional. Without it, PSA certs use the public cert page, then xAI search.
-# Free plan: do not set [limits] cpu_ms.
-# Price refresh is manual only. Do not add cron triggers.
 
 [[kv_namespaces]]
 binding = "SLABORRAW_KV"
 id = "150f2deaa2cd4fadae4c391e401e00be"
 
-# Deals market feed: refresh one player per minute, rotating through all sports.
+# Deals market feed: refresh 3 players per minute across NFL, NBA, MLB and Pokemon.
 [triggers]
-crons = ["* * * * *"]
+crons = ["*/5 * * * *"]

@@ -9,7 +9,7 @@ import type { CardHold } from '../../worker/src/opportunityParse'
 import { CardImage } from './CardImage'
 import { Sheet } from './Sheet'
 
-const SPORTS: OpportunitySport[] = ['NFL', 'NBA', 'MLB']
+const SPORTS: OpportunitySport[] = ['NFL', 'NBA', 'MLB', 'Pokemon']
 const FEED_CACHE_PREFIX = 'slaborraw.dealsFeed.v1.'
 const SIX_HOURS = 6 * 60 * 60 * 1000
 
@@ -58,6 +58,7 @@ function money(value: number): string {
 export function OpportunitiesScreen({ passcode, demoMode }: { passcode: string; demoMode: boolean }) {
   const [sport, setSport] = useState<OpportunitySport>('NFL')
   const [hold, setHold] = useState<CardHold>('raw')
+  const [formatFilter, setFormatFilter] = useState<'all' | 'auction' | 'bin'>('all')
   const [serial, setSerial] = useState(false)
   const [auto, setAuto] = useState(false)
   const [rookie, setRookie] = useState(false)
@@ -141,13 +142,14 @@ export function OpportunitiesScreen({ passcode, demoMode }: { passcode: string; 
     }
     return source.map((section) => {
       const items = section.items.filter((tile) => {
+        if (formatFilter !== 'all' && tile.format !== formatFilter) return false
         if (!keep(tile)) return false
         if (section.id === 'underComps') return tile.discountPct != null && tile.discountPct >= minDiscount && tile.saleCount >= MIN_COMP_SALES
         return true
       })
       return { ...section, items, count: items.length }
     })
-  }, [feed, hold, serial, auto, rookie, minDiscount, minPrice, maxPrice, playerQuery, now])
+  }, [feed, hold, formatFilter, serial, auto, rookie, minDiscount, minPrice, maxPrice, playerQuery, now])
 
   return (
     <div className="-mx-4 space-y-5 bg-[#0b0f14] px-4 pb-6 text-white">
@@ -183,6 +185,23 @@ export function OpportunitiesScreen({ passcode, demoMode }: { passcode: string; 
             className={`h-10 rounded-2xl text-sm font-semibold ${hold === item ? 'bg-emerald-400 text-slate-950' : 'bg-[#161c24] text-slate-200'}`}
           >
             {item === 'raw' ? 'Raw' : 'Slabs'}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        {([
+          ['all', 'All'],
+          ['auction', 'Auctions ≤6h'],
+          ['bin', 'Buy It Now'],
+        ] as const).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            onClick={() => setFormatFilter(val)}
+            className={`h-9 rounded-xl text-xs font-semibold ${formatFilter === val ? 'bg-white/20 text-white' : 'bg-[#161c24] text-slate-400'}`}
+          >
+            {label}
           </button>
         ))}
       </div>
@@ -359,7 +378,10 @@ function FeedTileCard({ tile, now, onOpen, showDiscount, wide }: { tile: FeedTil
           {tile.serial ? (
             <span className="absolute left-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">{tile.serial}</span>
           ) : null}
-          {showDiscount && tile.discountPct != null ? (
+          {tile.caseHitLabel ? (
+          <span className="absolute left-2 bottom-2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-slate-950">{tile.caseHitLabel}</span>
+        ) : null}
+        {showDiscount && tile.discountPct != null ? (
             <span className="absolute right-2 top-2 rounded-md bg-emerald-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">{tile.discountPct}% under</span>
           ) : null}
         </div>

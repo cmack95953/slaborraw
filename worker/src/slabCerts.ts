@@ -26,7 +26,7 @@ interface ListingsBlob {
   players: Record<string, { at: number; listings: Array<{ id: string; title: string; format: string; endsAt: string | null }> }>
 }
 
-const SPORTS: OpportunitySport[] = ['NFL', 'NBA', 'MLB']
+const SPORTS: OpportunitySport[] = ['NFL', 'NBA', 'MLB', 'Pokemon']
 const MAX_ITEM_LOOKUPS = 5
 const MAX_PSA_LOOKUPS = 5
 

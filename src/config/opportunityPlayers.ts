@@ -1,4 +1,4 @@
-export type OpportunitySport = 'NFL' | 'NBA' | 'MLB'
+export type OpportunitySport = 'NFL' | 'NBA' | 'MLB' | 'Pokemon'
 
 export type OpportunityRole = 'qb' | 'scorer' | 'hr' | 'star' | 'rookie' | 'young'
 
@@ -165,18 +165,28 @@ export const OPPORTUNITY_PLAYERS: OpportunityPlayer[] = [
     'Nick Kurtz',
     'Kristian Campbell',
   ], 90),
+  ...p('Pokemon', 'star', [
+    'Charizard', 'Pikachu', 'Umbreon', 'Rayquaza', 'Mewtwo',
+    'Lugia', 'Gengar', 'Mew', 'Espeon', 'Giratina',
+    'Blastoise', 'Venusaur', 'Dragonite', 'Sylveon', 'Kyogre',
+    'Groudon', 'Arceus', 'Gyarados', 'Snorlax', 'Eevee',
+    'Celebi', 'Ho-Oh', 'Suicune', 'Tyranitar', 'Alakazam',
+    'Gardevoir', 'Greninja', 'Latias', 'Latios', 'Flareon',
+  ], 100),
 ]
 
 export const SPORT_QUERY: Record<OpportunitySport, string> = {
   NFL: 'football',
   NBA: 'basketball',
   MLB: 'baseball',
+  Pokemon: 'pokemon card',
 }
 
-export const SPORT_CATEGORY: Record<OpportunitySport, 'Football' | 'Basketball' | 'Baseball'> = {
+export const SPORT_CATEGORY: Record<OpportunitySport, 'Football' | 'Basketball' | 'Baseball' | 'Pokemon'> = {
   NFL: 'Football',
   NBA: 'Basketball',
   MLB: 'Baseball',
+  Pokemon: 'Pokemon',
 }
 
 export function defaultPlayersFor(sport: OpportunitySport): OpportunityPlayer[] {

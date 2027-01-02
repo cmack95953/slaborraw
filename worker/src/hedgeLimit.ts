@@ -3,9 +3,10 @@
  * Caps come from Worker vars so a plan change is a config edit, not a code change.
  * Scans have priority: the feed stops early enough to leave room for scans, and yields
  * while a scan is waiting for capacity.
+ * Uses in-memory state + best-effort KV persistence so KV write quotas never break scans.
  */
 export interface HedgeLimitEnv {
-  SLABORRAW_KV?: KVNamespace
+  SLABORRAW_KV?: { get(key: string): Promise<string | null>; put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> }
   CARDHEDGE_PER_MINUTE?: string
   CARDHEDGE_PER_DAY?: string
   CARDHEDGE_OCR_PER_DAY?: string
@@ -51,21 +52,39 @@ interface LimitState {
 }
 
 const KEY = 'cardhedge:limit:v1'
+let memState: LimitState | null = null
+let lastKvWrite = 0
+
+function emptyState(): LimitState {
+  return { minute: 0, minuteCount: 0, feedMinuteCount: 0, day: '', dayCount: 0, ocrDayCount: 0, blockedUntil: 0, scanWaitingUntil: 0 }
+}
 
 async function readState(env: HedgeLimitEnv): Promise<LimitState> {
-  const empty: LimitState = { minute: 0, minuteCount: 0, feedMinuteCount: 0, day: '', dayCount: 0, ocrDayCount: 0, blockedUntil: 0, scanWaitingUntil: 0 }
+  if (memState) return { ...memState }
+  const empty = emptyState()
   if (!env.SLABORRAW_KV) return empty
   try {
     const raw = await env.SLABORRAW_KV.get(KEY)
-    return raw ? { ...empty, ...(JSON.parse(raw) as Partial<LimitState>) } : empty
+    const parsed = raw ? { ...empty, ...(JSON.parse(raw) as Partial<LimitState>) } : empty
+    memState = { ...parsed }
+    return parsed
   } catch {
     return empty
   }
 }
 
-async function writeState(env: HedgeLimitEnv, state: LimitState) {
+async function writeState(env: HedgeLimitEnv, state: LimitState, force: boolean) {
+  memState = { ...state }
   if (!env.SLABORRAW_KV) return
-  await env.SLABORRAW_KV.put(KEY, JSON.stringify(state))
+  const now = Date.now()
+  // Persist to KV at most once every 5 minutes (or immediately on 429 backoff) to conserve Free-tier KV writes.
+  if (!force && now - lastKvWrite < 5 * 60 * 1000) return
+  lastKvWrite = now
+  try {
+    await env.SLABORRAW_KV.put(KEY, JSON.stringify(state))
+  } catch {
+    // Best effort: in-memory limiter still protects the API.
+  }
 }
 
 function roll(state: LimitState, now: number) {
@@ -86,7 +105,19 @@ function roll(state: LimitState, now: number) {
 export type HedgeCaller = 'scan' | 'feed'
 
 export class HedgeBudget {
-  constructor(private env: HedgeLimitEnv, private state: LimitState, readonly limits: HedgeLimits, readonly caller: HedgeCaller) {}
+  private blocked = false
+
+  private env: HedgeLimitEnv
+  private state: LimitState
+  readonly limits: HedgeLimits
+  readonly caller: HedgeCaller
+
+  constructor(env: HedgeLimitEnv, state: LimitState, limits: HedgeLimits, caller: HedgeCaller) {
+    this.env = env
+    this.state = state
+    this.limits = limits
+    this.caller = caller
+  }
 
   /** Reserve one request if the shared caps allow it. */
   take(ocr = false): boolean {
@@ -99,7 +130,6 @@ export class HedgeBudget {
     if (this.caller === 'feed') {
       if (now < this.state.scanWaitingUntil) return false
       if (this.state.feedMinuteCount >= this.limits.feedPerMinute) return false
-      // Keep the reserve free for scans.
       if (this.state.minuteCount >= this.limits.perMinute - this.limits.scanReservePerMinute) return false
       this.state.feedMinuteCount += 1
     }
@@ -112,6 +142,7 @@ export class HedgeBudget {
   block(retryAfterSeconds: number | null) {
     const wait = retryAfterSeconds && retryAfterSeconds > 0 ? retryAfterSeconds : 60
     this.state.blockedUntil = Math.max(this.state.blockedUntil, Date.now() + wait * 1000)
+    this.blocked = true
   }
 
   markScanWaiting(ms = 15000) {
@@ -119,7 +150,7 @@ export class HedgeBudget {
   }
 
   async save() {
-    await writeState(this.env, this.state)
+    await writeState(this.env, this.state, this.blocked)
   }
 
   snapshot() {

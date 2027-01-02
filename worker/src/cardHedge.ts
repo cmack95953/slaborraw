@@ -1,10 +1,9 @@
-import { titleDescriptors } from './exactTitleMatch'
 import type { SoldSale } from './soldComps'
 import type { ParsedListingCard, OpportunitySport } from './opportunityParse'
 
 /**
  * Card Hedge official API (https://api.cardhedger.com). Real recorded sales only.
- * Never uses price estimates, FMV, or the AI card-match endpoint.
+ * Never uses price estimates or FMV from image or catalog endpoints.
  */
 const BASE = 'https://api.cardhedger.com'
 
@@ -19,6 +18,9 @@ export interface HedgeCard {
   set?: string
   number?: string
   variant?: string
+  image?: string | null
+  category?: string | null
+  rookie?: boolean
 }
 
 export interface HedgeResult<T> {
@@ -63,21 +65,51 @@ async function post<T>(env: CardHedgeEnv, path: string, body: unknown): Promise<
 
 export { post as hedgePost }
 
-const CATEGORY: Record<OpportunitySport, string> = { NFL: 'Football', NBA: 'Basketball', MLB: 'Baseball' }
+const CATEGORY: Record<OpportunitySport, string> = {
+  NFL: 'Football',
+  NBA: 'Basketball',
+  MLB: 'Baseball',
+  Pokemon: 'Pokemon',
+}
 
 export function hedgeGrade(card: ParsedListingCard): string {
   if (!card.grade.slabbed) return 'Raw'
   return `${card.grade.grader ?? 'PSA'} ${card.grade.grade ?? ''}`.trim()
 }
 
-export async function searchHedgeCards(env: CardHedgeEnv, card: ParsedListingCard, sport: OpportunitySport) {
-  const number = (card.cardNumber || '').replace(/^#/, '')
-  const set = (card.setName || '').replace(/\s+(football|baseball|basketball)$/i, '')
-  const search = [card.year, card.manufacturer, set, card.playerOrPokemon, number].filter(Boolean).join(' ')
+function cleanNumber(num: string | undefined): string {
+  const raw = (num || '').replace(/^#/, '').trim().toLowerCase()
+  // Normalize Pokemon slash numbers like 128/124 -> 128, GG44/GG70 -> gg44
+  return raw.includes('/') ? raw.split('/')[0]!.replace(/^0+(\d)/, '$1') : raw.replace(/^0+(\d)/, '$1')
+}
+
+export async function searchHedgeCards(env: CardHedgeEnv, card: ParsedListingCard, sport: OpportunitySport, listingTitle?: string) {
+  const number = cleanNumber(card.cardNumber)
+  const set = (card.setName || '').replace(/\s+(football|baseball|basketball|pokemon)$/i, '')
+  const parallel = card.officialParallel && !/^base$/i.test(card.officialParallel) ? card.officialParallel : ''
+  // Pull key insert hint if present in listing title (Downtown, Uptown, Kaboom, Color Blast, etc.)
+  const insertHint = listingTitle?.match(/\b(downtown|uptowns?|kaboom|color blast|stained glass|manga|gold star|shining|galarian gallery|illustration rare)\b/i)?.[1] ?? ''
+  const search = [
+    card.year,
+    card.manufacturer !== 'Pokemon' ? card.manufacturer : '',
+    set,
+    card.playerOrPokemon,
+    insertHint,
+    parallel,
+    number,
+  ].filter(Boolean).join(' ')
   return post<{ cards?: HedgeCard[] }>(env, '/v1/cards/card-search', {
     search,
     category: CATEGORY[sport],
     page_size: 40,
+  })
+}
+
+export async function searchHedgeCatalog(env: CardHedgeEnv, search: string, category?: string, pageSize = 20) {
+  return post<{ cards?: HedgeCard[] }>(env, '/v1/cards/card-search', {
+    search: search.trim(),
+    ...(category ? { category } : {}),
+    page_size: Math.min(40, Math.max(1, pageSize)),
   })
 }
 
@@ -96,13 +128,13 @@ interface HedgeSale {
 }
 
 function toSales(rows: HedgeSale[] | undefined, grade: string): SoldSale[] {
-  const want = grade.toLowerCase().replace(/\s+/g, ' ')
+  const want = grade.toLowerCase().replace(/\s+/g, ' ').trim()
   const out: SoldSale[] = []
   for (const row of rows ?? []) {
     const price = Number(row.price)
     if (!Number.isFinite(price) || price <= 0) continue
-    const got = (row.grade ?? grade).toLowerCase().replace(/\s+/g, ' ')
-    if (got !== want) continue
+    const got = (row.grade ?? grade).toLowerCase().replace(/\s+/g, ' ').trim()
+    if (want && got !== want) continue
     const url = (row.sale_url || '').split('?')[0] || ''
     out.push({
       title: row.title || '',
@@ -148,14 +180,24 @@ export async function hedgeCompsByCert(env: CardHedgeEnv, cert: string, grader: 
 }
 
 const STOP = new Set(
-  'the a an and of with rc rookie rookies card cards psa bgs sgc cgc tag gem mint mt nm ex authentic panini topps football basketball baseball nfl nba mlb ssp sp rare case hit hot invest read description look wow no nr qty base baseball football basketball set edition flagship ii jr sr iii low pop'.split(' '),
+  'the a an and of with rc rookie rookies card cards psa bgs sgc cgc tag gem mint mt nm ex authentic panini topps football basketball baseball nfl nba mlb pokemon tcg ssp sp rare case hit hits hot invest read description look wow no nr qty base set edition flagship ii jr sr iii low pop insert pack fresh free shipping fast clean sharp hobby retail exclusive single singles trading sports ebay nmmt near sleeved toploader goat hof mvp qb wr rb pg sg sf pf ss dh english en sgc9 psa9 psa10 mint+ pristine'.split(' '),
 )
 const TEAMS = new Set(
   'cardinals falcons ravens bills panthers bears bengals browns cowboys broncos lions packers texans colts jaguars chiefs raiders chargers rams dolphins vikings patriots saints giants jets eagles steelers seahawks buccaneers bucs titans commanders washington arizona atlanta baltimore buffalo carolina chicago cincinnati cleveland dallas denver detroit houston indianapolis jacksonville kansas city las vegas angeles miami minnesota england orleans york philadelphia pittsburgh san francisco seattle tampa tennessee hawks celtics nets hornets cavaliers cavs mavericks mavs nuggets pistons warriors rockets pacers clippers lakers grizzlies heat bucks timberwolves pelicans knicks thunder magic sixers suns blazers kings spurs raptors jazz wizards toronto utah boston brooklyn charlotte memphis orlando sacramento portland milwaukee oklahoma diamondbacks dbacks braves orioles cubs reds guardians rockies tigers astros angels dodgers marlins brewers twins mets yankees athletics phillies pirates padres mariners rays nationals prospect prospects'.split(' '),
 )
-const SYN: Record<string, string> = { prizms: 'prizm', refractors: 'refractor', variations: 'variation' }
+const SYN: Record<string, string> = {
+  prizms: 'prizm',
+  refractors: 'refractor',
+  variations: 'variation',
+  uptowns: 'uptown',
+  autographs: 'auto',
+  autograph: 'auto',
+  autographed: 'auto',
+  signed: 'auto',
+  holos: 'holo',
+}
 
-/** Descriptor words that keep color words (green, red, blue), unlike the Fanatics title matcher. */
+/** Descriptor words that keep color & parallel words (green, red, blue, holo, etc.). */
 function words(text: string, player: string): Set<string> {
   let t = text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2019']/g, '').replace(/[^a-z0-9/#.-]+/g, ' ')
   t = t.replace(/\b(psa|bgs|sgc|cgc|tag)\s*\d+(\.\d+)?\b/g, ' ')
@@ -180,7 +222,7 @@ function words(text: string, player: string): Set<string> {
  * Returns null when no candidate matches or when two different cards match.
  */
 export function pickExactHedgeCard(listingTitle: string, card: ParsedListingCard, candidates: HedgeCard[]): HedgeCard | null {
-  const number = (card.cardNumber || '').replace(/^#/, '').toLowerCase()
+  const number = cleanNumber(card.cardNumber)
   const listing = words(listingTitle, card.playerOrPokemon)
   if (number) {
     listing.delete(number)
@@ -190,8 +232,9 @@ export function pickExactHedgeCard(listingTitle: string, card: ParsedListingCard
   for (const candidate of candidates) {
     const desc = `${candidate.description ?? ''} ${candidate.variant ?? ''} ${candidate.set ?? ''}`
     if (card.year && !desc.includes(card.year)) continue
-    const candNumber = (candidate.number ?? '').replace(/^#/, '').toLowerCase()
-    if (number && candNumber !== number) continue
+    const candNumber = cleanNumber(candidate.number)
+    if (number && candNumber && candNumber !== number) continue
+    if (number && !candNumber) continue
     const variant = (candidate.variant ?? '').toLowerCase()
     const isBase = !variant || /^base\b/.test(variant)
     const cand = words(`${candidate.set ?? ''} ${candidate.description ?? ''} ${isBase ? '' : candidate.variant ?? ''}`, card.playerOrPokemon)

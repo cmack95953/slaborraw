@@ -1,6 +1,6 @@
 import { analyzeRequestSchema, cardAnalysisSchema, type CardAnalysis } from './schema'
 import { DEFAULT_IDENTIFY_MODEL, DEFAULT_RESEARCH_MODEL } from './models'
-import { runPipeline, fetchVariantComps, NeedsBackSignal, NeedsPickSignal, type PipelineEvent } from './pipeline'
+import { identifyScan, priceConfirmedScan, autocompleteHedgeCards } from './scanHedge'
 import { handleHistory } from './history'
 import { refreshStoredCard } from './refresh'
 import { rankSets, sportsNamedInQuery, type SetSuggestion } from './setCatalog'
@@ -43,6 +43,14 @@ interface Env {
   EBAY_RU_NAME?: string
   EBAY_ENV?: string
   PSA_API_TOKEN?: string
+  CARDHEDGER_API_KEY?: string
+  CARDHEDGE_PER_MINUTE?: string
+  CARDHEDGE_PER_DAY?: string
+  CARDHEDGE_OCR_PER_DAY?: string
+  CARDHEDGE_SCAN_RESERVE_PER_MINUTE?: string
+  CARDHEDGE_FEED_PER_MINUTE?: string
+  CARDHEDGE_FEED_CALLS_PER_RUN?: string
+  DEALS_PLAYERS_PER_RUN?: string
 }
 
 const hits = new Map<string, number[]>()
@@ -211,10 +219,40 @@ export default {
       }
     }
 
+    if (url.pathname === '/cards/hedge-search' && request.method === 'GET') {
+      const auth = await authorize(request, env)
+      if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
+      const q = (url.searchParams.get('q') || '').trim()
+      const sport = (url.searchParams.get('sport') || '').trim() || undefined
+      if (q.length < 2) return json({ candidates: [] }, 200, cors)
+      const candidates = await autocompleteHedgeCards(env, q, sport)
+      return json({ candidates }, 200, cors)
+    }
+
     if (url.pathname === '/cards/search' && request.method === 'GET') {
       const auth = await authorize(request, env)
       if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
-      const q = (url.searchParams.get('q') || '').trim().slice(0, 80)
+      const q = (url.searchParams.get('q') || '').trim()
+      if (q.length < 2) return json({ cards: [] }, 200, cors)
+      if (env.CARDHEDGER_API_KEY) {
+        const candidates = await autocompleteHedgeCards(env, q)
+        if (candidates.length) {
+          const cards = candidates.map((c) => ({
+            id: c.cardId,
+            title: c.description || c.label,
+            year: c.year,
+            setName: c.setName,
+            player: c.player || c.description,
+            cardNumber: c.cardNumber,
+            officialParallel: c.officialParallel,
+            sportOrCategory: c.sportOrCategory,
+            imageUrl: c.imageUrl,
+            price: null,
+            url: null,
+          }))
+          return json({ cards }, 200, cors)
+        }
+      }
       const cards = await searchCards(q, env)
       return json({ cards }, 200, cors)
     }
@@ -279,8 +317,8 @@ export default {
       const auth = await authorize(request, env)
       if (!auth.ok) return json({ error: 'Unauthorized' }, 401, cors)
       const sportParam = url.searchParams.get('sport')
-      const sport = sportParam === 'NBA' || sportParam === 'MLB' || sportParam === 'NFL' ? sportParam : null
-      if (!sport) return json({ error: 'sport must be NFL, NBA or MLB' }, 400, cors)
+      const sport = sportParam === 'NBA' || sportParam === 'MLB' || sportParam === 'NFL' || sportParam === 'Pokemon' ? sportParam : null
+      if (!sport) return json({ error: 'sport must be NFL, NBA, MLB or Pokemon' }, 400, cors)
       const feed = await readSportFeed(env, sport)
       if (!feed) return json({ sport, updatedAt: null, playersTotal: 0, playersCovered: 0, holds: { raw: { sections: [] }, slab: { sections: [] } } }, 200, cors)
       // Drop auctions that ended or now fall outside the 6 hour window since the feed was built.
@@ -345,7 +383,7 @@ export default {
       const body = (await request.json().catch(() => null)) as { identification?: CardAnalysis['identification'] } | null
       if (!body?.identification) return json({ error: 'Missing identification' }, 400, cors)
       try {
-        const priced = await fetchVariantComps(body.identification, env)
+        const priced = await priceConfirmedScan(env, body.identification)
         const { sales, ...comps } = priced
         return json({ comps: { ...comps, sales } }, 200, cors)
       } catch (error) {
@@ -380,13 +418,9 @@ export default {
         return json({ error: 'Invalid analyze payload' }, 400, cors)
       }
 
-      const { images, textOverride, textOnly, lockedSet, sessionSets, cueMappings, backScan } = parsed.data
-      const cacheKey = typeof (raw as { cacheKey?: unknown }).cacheKey === 'string'
-        ? `v10:${(raw as { cacheKey: string }).cacheKey.slice(0, 120)}`
-        : ''
-
-      if (!images.length && !textOnly?.trim() && !textOverride?.trim()) {
-        return json({ error: 'Provide at least one image or card details' }, 400, cors)
+      const { images, slabMode } = parsed.data
+      if (!images.length) {
+        return json({ error: 'Provide a card photo to scan' }, 400, cors)
       }
       if (images.some((image) => image.length > MAX_IMAGE_CHARS)) {
         return json({ error: 'One or more images exceed the size limit' }, 413, cors)
@@ -394,71 +428,29 @@ export default {
       if (images.some((image) => !image.startsWith('data:image/'))) {
         return json({ error: 'Images must be data URLs' }, 400, cors)
       }
-      if (!env.XAI_API_KEY) {
-        return json({ error: 'Worker is missing XAI_API_KEY' }, 500, cors)
+      if (!env.CARDHEDGER_API_KEY) {
+        return json({ error: 'Worker is missing CARDHEDGER_API_KEY' }, 500, cors)
       }
 
       const wantsStream = (request.headers.get('Accept') || '').includes('application/x-ndjson')
-      const cached = cacheKey ? await readCache(cacheKey) : null
-      if (cached) {
-        if (!wantsStream) return json({ analysis: cached, cached: true }, 200, cors)
-        return streamEvents(cors, async (emit) => {
-          emit({ type: 'done', analysis: cached })
-        })
-      }
-
-      const input = {
-        apiKey: env.XAI_API_KEY,
-        identifyModel: env.IDENTIFY_MODEL || DEFAULT_IDENTIFY_MODEL,
-        researchModel: env.RESEARCH_MODEL || env.MODEL || DEFAULT_RESEARCH_MODEL,
-        images,
-        textOverride,
-        textOnly,
-        cacheKey,
-        kv: env.SLABORRAW_KV,
-        searchBudget: { left: 3 },
-        ebay: env,
-        lockedSet,
-        sessionSets,
-        cueMappings,
-        backScan,
-      }
+      const run = async () => identifyScan(env, images[0]!, Boolean(slabMode))
 
       if (!wantsStream) {
-        try {
-          const analysis = await runPipeline(input, () => undefined)
-          if (cacheKey) ctx.waitUntil(writeCache(cacheKey, analysis))
-          return json({ analysis }, 200, cors)
-        } catch (error) {
-          if (error instanceof NeedsBackSignal) {
-            return json({ needsBack: true, reason: error.reason, identification: error.identification }, 200, cors)
-          }
-          if (error instanceof NeedsPickSignal) {
-            return json({ needsPick: true, identification: error.identification }, 200, cors)
-          }
-          const rawMessage = error instanceof Error ? error.message : 'Analysis failed'
-          const message = looksLikeRawProviderError(rawMessage) ? friendlyXaiError(402, rawMessage) : rawMessage
-          return json({ error: message }, 502, cors)
+        const outcome = await run()
+        if (outcome.error || !outcome.identification) {
+          return json({ error: outcome.error || 'Could not identify this card' }, outcome.via === 'rate-limit' ? 429 : 200, cors)
         }
+        return json({ needsPick: true, identification: outcome.identification }, 200, cors)
       }
 
       return streamEvents(cors, async (emit) => {
-        try {
-          const analysis = await runPipeline(input, emit)
-          if (cacheKey) ctx.waitUntil(writeCache(cacheKey, analysis))
-        } catch (error) {
-          if (error instanceof NeedsBackSignal) {
-            emit({ type: 'needsBack', reason: error.reason, identification: error.identification })
-            return
-          }
-          if (error instanceof NeedsPickSignal) {
-            emit({ type: 'needsPick', identification: error.identification })
-            return
-          }
-          const rawMessage = error instanceof Error ? error.message : 'Analysis failed'
-          const message = looksLikeRawProviderError(rawMessage) ? friendlyXaiError(402, rawMessage) : rawMessage
-          emit({ type: 'error', error: message })
+        emit({ type: 'stage', stage: 'identifying', label: slabMode ? 'Reading slab…' : 'Matching card…' })
+        const outcome = await run()
+        if (outcome.error || !outcome.identification) {
+          emit({ type: 'error', error: outcome.error || 'Could not identify this card' })
+          return
         }
+        emit({ type: 'needsPick', identification: outcome.identification })
       })
     }
 
@@ -466,12 +458,12 @@ export default {
   },
 } satisfies ExportedHandler<Env>
 
-function streamEvents(cors: HeadersInit, work: (emit: (event: PipelineEvent) => void) => Promise<void>): Response {
+function streamEvents(cors: HeadersInit, work: (emit: (event: Record<string, unknown>) => void) => Promise<void>): Response {
   const { readable, writable } = new TransformStream()
   const writer = writable.getWriter()
   const encoder = new TextEncoder()
 
-  const emit = (event: PipelineEvent) => {
+  const emit = (event: Record<string, unknown>) => {
     void writer.write(encoder.encode(`${JSON.stringify(event)}\n`))
   }
 

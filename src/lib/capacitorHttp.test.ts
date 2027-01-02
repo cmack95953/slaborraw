@@ -9,7 +9,7 @@ describe('CapacitorHttp', () => {
     const device = readFileSync(new URL('./deviceSold.ts', import.meta.url), 'utf8')
     expect(device).toContain('CapacitorHttp.get')
     const api = readFileSync(new URL('./api.ts', import.meta.url), 'utf8')
-    expect(api).toContain('priceOnDevice')
+    expect(api).toContain('Card Hedge')
     expect(api).toContain('/reprice')
   })
 })

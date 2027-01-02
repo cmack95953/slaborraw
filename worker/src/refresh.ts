@@ -8,6 +8,7 @@ interface RefreshEnv {
   EBAY_CLIENT_ID?: string
   EBAY_CLIENT_SECRET?: string
   EBAY_ENV?: string
+  CARDHEDGER_API_KEY?: string
 }
 
 interface StoredCard {
@@ -25,6 +26,7 @@ interface StoredCard {
       slabbed?: boolean
       grader?: string | null
       grade?: string | null
+      hedgeCardId?: string | null
     }
     comps?: Record<string, unknown>
   }
@@ -71,6 +73,7 @@ export async function refreshStoredCard(env: RefreshEnv, keyHash: string, record
     isAuto: id.isAuto,
     isRelic: id.isRelic,
     relicType: id.relicType,
+    hedgeCardId: id.hedgeCardId,
   }, gradeLabel || 'Raw')
   if (result.comp.average == null) {
     return { ok: false, status: 502, error: 'Held-grade price unavailable', remaining: remainingBefore }

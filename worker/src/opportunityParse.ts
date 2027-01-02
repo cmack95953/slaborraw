@@ -1,7 +1,7 @@
 import { hobbyParallel, normalizePrintRun } from './parallelAlias'
 import type { SoldCard } from './soldComps'
 
-export type OpportunitySport = 'NFL' | 'NBA' | 'MLB'
+export type OpportunitySport = 'NFL' | 'NBA' | 'MLB' | 'Pokemon'
 export type ListingFormat = 'auction' | 'bin'
 export type CardHold = 'raw' | 'slab'
 
@@ -27,7 +27,7 @@ export interface ParsedListingCard extends SoldCard {
   grade: ParsedGrade
 }
 
-const SETS: Array<{ pattern: RegExp; manufacturer: string; setName: string }> = [
+const SPORTS_SETS: Array<{ pattern: RegExp; manufacturer: string; setName: string }> = [
   { pattern: /\bnational\s+treasures\b/i, manufacturer: 'Panini', setName: 'National Treasures' },
   { pattern: /\bimmaculate\b/i, manufacturer: 'Panini', setName: 'Immaculate' },
   { pattern: /\bflawless\b/i, manufacturer: 'Panini', setName: 'Flawless' },
@@ -44,7 +44,7 @@ const SETS: Array<{ pattern: RegExp; manufacturer: string; setName: string }> = 
   { pattern: /\bcertified\b/i, manufacturer: 'Panini', setName: 'Certified' },
   { pattern: /\bhoops\b/i, manufacturer: 'Panini', setName: 'Hoops' },
   { pattern: /\bcourt\s+kings\b/i, manufacturer: 'Panini', setName: 'Court Kings' },
-  { pattern: /\bobidian\b/i, manufacturer: 'Panini', setName: 'Obsidian' },
+  { pattern: /\bobsidian\b/i, manufacturer: 'Panini', setName: 'Obsidian' },
   { pattern: /\brevolution\b/i, manufacturer: 'Panini', setName: 'Revolution' },
   { pattern: /\bdonruss\b/i, manufacturer: 'Panini', setName: 'Donruss' },
   { pattern: /\bbowman\s+chrome\b/i, manufacturer: 'Bowman', setName: 'Chrome' },
@@ -67,7 +67,74 @@ const SETS: Array<{ pattern: RegExp; manufacturer: string; setName: string }> = 
   { pattern: /\bleaf\b/i, manufacturer: 'Leaf', setName: 'Leaf' },
 ]
 
-const PARALLELS: Array<{ pattern: RegExp; name: string }> = [
+const POKEMON_SETS: Array<{ pattern: RegExp; manufacturer: string; setName: string }> = [
+  { pattern: /\bbase\s+set\s*2\b/i, manufacturer: 'Pokemon', setName: 'Base Set 2' },
+  { pattern: /\bbase\s+set\b/i, manufacturer: 'Pokemon', setName: 'Base Set' },
+  { pattern: /\bjungle\b/i, manufacturer: 'Pokemon', setName: 'Jungle' },
+  { pattern: /\bfossil\b/i, manufacturer: 'Pokemon', setName: 'Fossil' },
+  { pattern: /\bteam\s+rocket\s+returns\b/i, manufacturer: 'Pokemon', setName: 'EX Team Rocket Returns' },
+  { pattern: /\bteam\s+rocket\b/i, manufacturer: 'Pokemon', setName: 'Team Rocket' },
+  { pattern: /\bgym\s+heroes\b/i, manufacturer: 'Pokemon', setName: 'Gym Heroes' },
+  { pattern: /\bgym\s+challenge\b/i, manufacturer: 'Pokemon', setName: 'Gym Challenge' },
+  { pattern: /\bneo\s+genesis\b/i, manufacturer: 'Pokemon', setName: 'Neo Genesis' },
+  { pattern: /\bneo\s+discovery\b/i, manufacturer: 'Pokemon', setName: 'Neo Discovery' },
+  { pattern: /\bneo\s+revelation\b/i, manufacturer: 'Pokemon', setName: 'Neo Revelation' },
+  { pattern: /\bneo\s+destiny\b/i, manufacturer: 'Pokemon', setName: 'Neo Destiny' },
+  { pattern: /\blegendary\s+collection\b/i, manufacturer: 'Pokemon', setName: 'Legendary Collection' },
+  { pattern: /\bexpedition\b/i, manufacturer: 'Pokemon', setName: 'Expedition' },
+  { pattern: /\baquapolis\b/i, manufacturer: 'Pokemon', setName: 'Aquapolis' },
+  { pattern: /\bskyridge\b/i, manufacturer: 'Pokemon', setName: 'Skyridge' },
+  { pattern: /\bdelta\s+species\b/i, manufacturer: 'Pokemon', setName: 'EX Delta Species' },
+  { pattern: /\bdragon\s+frontiers\b/i, manufacturer: 'Pokemon', setName: 'EX Dragon Frontiers' },
+  { pattern: /\bpower\s+keepers\b/i, manufacturer: 'Pokemon', setName: 'EX Power Keepers' },
+  { pattern: /\bholon\s+phantoms\b/i, manufacturer: 'Pokemon', setName: 'EX Holon Phantoms' },
+  { pattern: /\bcrystal\s+guardians\b/i, manufacturer: 'Pokemon', setName: 'EX Crystal Guardians' },
+  { pattern: /\bunseen\s+forces\b/i, manufacturer: 'Pokemon', setName: 'EX Unseen Forces' },
+  { pattern: /\bdeoxys\b/i, manufacturer: 'Pokemon', setName: 'EX Deoxys' },
+  { pattern: /\bhidden\s+legends\b/i, manufacturer: 'Pokemon', setName: 'EX Hidden Legends' },
+  { pattern: /\bsandstorm\b/i, manufacturer: 'Pokemon', setName: 'EX Sandstorm' },
+  { pattern: /\bfire\s*red\s*(?:&|and)\s*leaf\s*green\b/i, manufacturer: 'Pokemon', setName: 'EX FireRed & LeafGreen' },
+  { pattern: /\bdragons\s+exalted\b/i, manufacturer: 'Pokemon', setName: 'Dragons Exalted' },
+  { pattern: /\bflashfire\b/i, manufacturer: 'Pokemon', setName: 'XY Flashfire' },
+  { pattern: /\bevolutions\b/i, manufacturer: 'Pokemon', setName: 'XY Evolutions' },
+  { pattern: /\bteam\s+up\b/i, manufacturer: 'Pokemon', setName: 'Team Up' },
+  { pattern: /\bunified\s+minds\b/i, manufacturer: 'Pokemon', setName: 'Unified Minds' },
+  { pattern: /\bhidden\s+fates\b/i, manufacturer: 'Pokemon', setName: 'Hidden Fates' },
+  { pattern: /\bcosmic\s+eclipse\b/i, manufacturer: 'Pokemon', setName: 'Cosmic Eclipse' },
+  { pattern: /\bshining\s+fates\b/i, manufacturer: 'Pokemon', setName: 'Shining Fates' },
+  { pattern: /\bevolving\s+skies\b/i, manufacturer: 'Pokemon', setName: 'Evolving Skies' },
+  { pattern: /\bcelebrations\b/i, manufacturer: 'Pokemon', setName: 'Celebrations' },
+  { pattern: /\bfusion\s+strike\b/i, manufacturer: 'Pokemon', setName: 'Fusion Strike' },
+  { pattern: /\bbrilliant\s+stars\b/i, manufacturer: 'Pokemon', setName: 'Brilliant Stars' },
+  { pattern: /\bastral\s+radiance\b/i, manufacturer: 'Pokemon', setName: 'Astral Radiance' },
+  { pattern: /\blost\s+origin\b/i, manufacturer: 'Pokemon', setName: 'Lost Origin' },
+  { pattern: /\bsilver\s+tempest\b/i, manufacturer: 'Pokemon', setName: 'Silver Tempest' },
+  { pattern: /\bcrown\s+zenith\b/i, manufacturer: 'Pokemon', setName: 'Crown Zenith' },
+  { pattern: /\bpaldea\s+evolved\b/i, manufacturer: 'Pokemon', setName: 'Paldea Evolved' },
+  { pattern: /\bobsidian\s+flames\b/i, manufacturer: 'Pokemon', setName: 'Obsidian Flames' },
+  { pattern: /\b(?:pokemon\s+|scarlet\s*&\s*violet\s+)?151\b/i, manufacturer: 'Pokemon', setName: '151' },
+  { pattern: /\bparadox\s+rift\b/i, manufacturer: 'Pokemon', setName: 'Paradox Rift' },
+  { pattern: /\bpaldean\s+fates\b/i, manufacturer: 'Pokemon', setName: 'Paldean Fates' },
+  { pattern: /\btemporal\s+forces\b/i, manufacturer: 'Pokemon', setName: 'Temporal Forces' },
+  { pattern: /\btwilight\s+masquerade\b/i, manufacturer: 'Pokemon', setName: 'Twilight Masquerade' },
+  { pattern: /\bshrouded\s+fable\b/i, manufacturer: 'Pokemon', setName: 'Shrouded Fable' },
+  { pattern: /\bstellar\s+crown\b/i, manufacturer: 'Pokemon', setName: 'Stellar Crown' },
+  { pattern: /\bsurging\s+sparks\b/i, manufacturer: 'Pokemon', setName: 'Surging Sparks' },
+  { pattern: /\bprismatic\s+evolutions\b/i, manufacturer: 'Pokemon', setName: 'Prismatic Evolutions' },
+  { pattern: /\bjourney\s+together\b/i, manufacturer: 'Pokemon', setName: 'Journey Together' },
+  { pattern: /\bdestined\s+rivals\b/i, manufacturer: 'Pokemon', setName: 'Destined Rivals' },
+  { pattern: /\bblack\s+bolt\b/i, manufacturer: 'Pokemon', setName: 'Black Bolt' },
+  { pattern: /\bwhite\s+flare\b/i, manufacturer: 'Pokemon', setName: 'White Flare' },
+  { pattern: /\bphantasmal\s+flames\b/i, manufacturer: 'Pokemon', setName: 'Phantasmal Flames' },
+  { pattern: /\bascended\s+heroes\b/i, manufacturer: 'Pokemon', setName: 'Ascended Heroes' },
+  { pattern: /\bmega\s+evolution\b/i, manufacturer: 'Pokemon', setName: 'Mega Evolution' },
+  { pattern: /\bblack\s+star\s+promo\b|\bpromo\b/i, manufacturer: 'Pokemon', setName: 'Promo' },
+  { pattern: /\bscarlet\s*(?:&|and)\s*violet\b/i, manufacturer: 'Pokemon', setName: 'Scarlet & Violet' },
+  { pattern: /\bsword\s*(?:&|and)\s*shield\b/i, manufacturer: 'Pokemon', setName: 'Sword & Shield' },
+  { pattern: /\bsun\s*(?:&|and)\s*moon\b/i, manufacturer: 'Pokemon', setName: 'Sun & Moon' },
+]
+
+const SPORTS_PARALLELS: Array<{ pattern: RegExp; name: string }> = [
   { pattern: /\bsuperfractor\b/i, name: 'Superfractor' },
   { pattern: /\bblue\s+ray\s*wave\b/i, name: 'Blue RayWave' },
   { pattern: /\bgold\s+ray\s*wave\b/i, name: 'Gold RayWave' },
@@ -101,6 +168,22 @@ const PARALLELS: Array<{ pattern: RegExp; name: string }> = [
   { pattern: /\bnegative\b/i, name: 'Negative' },
 ]
 
+const POKEMON_PARALLELS: Array<{ pattern: RegExp; name: string }> = [
+  { pattern: /\bgold\s+star\b|★/i, name: 'Gold Star' },
+  { pattern: /\b1st\s+edition\b|\bfirst\s+edition\b/i, name: '1st Edition' },
+  { pattern: /\bshadowless\b/i, name: 'Shadowless' },
+  { pattern: /\breverse\s+holo\b|\breverse\s+foil\b/i, name: 'Reverse Holo' },
+  { pattern: /\bmaster\s+ball\b/i, name: 'Master Ball' },
+  { pattern: /\bpoke\s*ball\b/i, name: 'Poke Ball' },
+  { pattern: /\bspecial\s+illustration\s+rare\b|\bsir\b/i, name: 'Special Illustration Rare' },
+  { pattern: /\billustration\s+rare\b/i, name: 'Illustration Rare' },
+  { pattern: /\bhyper\s+rare\b/i, name: 'Hyper Rare' },
+  { pattern: /\brainbow\s+rare\b/i, name: 'Rainbow Rare' },
+  { pattern: /\balt(?:ernate)?\s+art\b/i, name: 'Alt Art' },
+  { pattern: /\bfull\s+art\b/i, name: 'Full Art' },
+  { pattern: /\bholo\b/i, name: 'Holo' },
+]
+
 export function parseGrade(title: string): ParsedGrade {
   const match = title.match(/\b(PSA|BGS|SGC|CGC|TAG)\s*(\d+(?:\.\d+)?)\b/i)
   if (!match) return { slabbed: false, grader: null, grade: null, label: 'Raw' }
@@ -122,7 +205,13 @@ export function parsePrintRun(title: string): string | null {
   return null
 }
 
-export function parseCardNumber(title: string): string {
+export function parseCardNumber(title: string, sport?: OpportunitySport): string {
+  if (sport === 'Pokemon') {
+    const slash = title.match(/\b([A-Za-z]{0,4}\d{1,4})\s*\/\s*([A-Za-z]{0,4}\d{2,4})\b/)
+    if (slash) return `${slash[1]}/${slash[2]}`
+    const promo = title.match(/\b((?:SVP|SM|SWSH|XY|BW|DP|HGSS|GG|TG|RC|SH|SV)\s*-?\s*\d{1,4})\b/i)
+    if (promo) return promo[1]!.replace(/\s+/g, '')
+  }
   const hash = title.match(/#\s*([A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)/)
   if (hash && !/^\d+\/\d+$/.test(hash[1]!)) return hash[1]!
   return ''
@@ -134,16 +223,18 @@ export function parseYear(title: string): string {
   return title.match(/\b((?:19|20)\d{2})\b/)?.[1] || ''
 }
 
-function parseSet(title: string): { manufacturer: string; setName: string } | null {
-  for (const set of SETS) {
+function parseSet(title: string, sport: OpportunitySport): { manufacturer: string; setName: string } | null {
+  const list = sport === 'Pokemon' ? POKEMON_SETS : SPORTS_SETS
+  for (const set of list) {
     if (set.pattern.test(title)) return { manufacturer: set.manufacturer, setName: set.setName }
   }
   return null
 }
 
-function parseParallel(title: string): string | null {
-  for (const parallel of PARALLELS) {
-    if (parallel.pattern.test(title)) return hobbyParallel(parallel.name) ?? parallel.name
+function parseParallel(title: string, sport: OpportunitySport): string | null {
+  const list = sport === 'Pokemon' ? POKEMON_PARALLELS : SPORTS_PARALLELS
+  for (const parallel of list) {
+    if (parallel.pattern.test(title)) return sport === 'Pokemon' ? parallel.name : (hobbyParallel(parallel.name) ?? parallel.name)
   }
   return null
 }
@@ -160,24 +251,25 @@ export function playerInTitle(title: string, player: string): boolean {
 
 export function parseListingCard(title: string, player: string, sport: OpportunitySport): ParsedListingCard | null {
   if (!playerInTitle(title, player)) return null
-  if (/\b(lot|reprint|custom|digital|break|pick your|you pick)\b/i.test(title)) return null
+  if (/\b(lot|reprint|custom|digital|break|pick your|you pick|proxy|booster box|booster pack|etb|elite trainer|tin|sealed|case|binder|empty)\b/i.test(title)) return null
   const year = parseYear(title)
-  const set = parseSet(title)
-  if (!year || !set) return null
-  const printRun = parsePrintRun(title)
+  const set = parseSet(title, sport)
+  if (!set) return null
+  if (sport !== 'Pokemon' && !year) return null
+  const printRun = sport === 'Pokemon' ? null : parsePrintRun(title)
   const grade = parseGrade(title)
   const isAuto = /\b(auto|autograph|autographed|signed)\b/i.test(title)
-  const isRookie = /\b(rc|rookie)\b/i.test(title)
+  const isRookie = sport !== 'Pokemon' && /\b(rc|rookie)\b/i.test(title)
   return {
     year,
     manufacturer: set.manufacturer,
     setName: set.setName,
     subsetInsert: null,
     playerOrPokemon: player,
-    officialParallel: parseParallel(title),
-    cardNumber: parseCardNumber(title),
+    officialParallel: parseParallel(title, sport),
+    cardNumber: parseCardNumber(title, sport),
     printRun,
-    sportOrCategory: sport === 'NFL' ? 'Football' : sport === 'NBA' ? 'Basketball' : 'Baseball',
+    sportOrCategory: sport === 'NFL' ? 'Football' : sport === 'NBA' ? 'Basketball' : sport === 'MLB' ? 'Baseball' : 'Pokemon',
     isAuto,
     isRookie,
     isSerial: Boolean(printRun),
@@ -203,7 +295,7 @@ export function cardIdentityKey(card: ParsedListingCard): string {
 export function exactCardLabel(card: ParsedListingCard): string {
   return [
     card.year,
-    card.manufacturer,
+    card.manufacturer !== 'Pokemon' ? card.manufacturer : '',
     card.setName,
     card.officialParallel,
     card.printRun,

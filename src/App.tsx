@@ -687,9 +687,12 @@ export default function App() {
       year: normalizedSet.year,
       manufacturer: normalizedSet.manufacturer,
       setName: normalizedSet.setName,
+      playerOrPokemon: candidate.player || identification.playerOrPokemon,
+      sportOrCategory: candidate.sportOrCategory || identification.sportOrCategory,
+      hedgeCardId: candidate.cardId ?? identification.hedgeCardId ?? null,
       subsetInsert: candidate.subsetInsert ?? identification.subsetInsert,
       cardNumber: candidate.cardNumber || identification.cardNumber,
-      officialParallel: candidate.officialParallel ?? identification.officialParallel,
+      officialParallel: candidate.officialParallel ?? null,
       printRun: candidate.printRun ?? identification.printRun,
       setConfidence: 'high' as const,
       confidence: 'high' as const,
@@ -1238,6 +1241,7 @@ export default function App() {
     <div className={`mx-auto min-h-dvh max-w-lg ${tab === 'snap' || reviewOpen ? '' : 'pb-44'}`}>
       {tab === 'snap' && !reviewOpen ? (
         <ScanScreen
+          settings={settings}
           cards={scanCards}
           slabMode={slabMode}
           fastMode={fastMode}
