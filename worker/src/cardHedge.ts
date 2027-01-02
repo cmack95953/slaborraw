@@ -26,23 +26,42 @@ export interface HedgeResult<T> {
   status: number
   data: T | null
   rateLimited: boolean
+  retryAfter: number | null
+}
+
+function retryAfterSeconds(headers: Headers): number | null {
+  const raw = headers.get('Retry-After')
+  if (raw) {
+    const seconds = Number(raw)
+    if (Number.isFinite(seconds)) return Math.max(1, Math.ceil(seconds))
+    const at = Date.parse(raw)
+    if (Number.isFinite(at)) return Math.max(1, Math.ceil((at - Date.now()) / 1000))
+  }
+  const reset = Number(headers.get('X-RateLimit-Reset'))
+  if (Number.isFinite(reset) && reset > 0) {
+    const ms = reset > 1e12 ? reset : reset * 1000
+    return Math.max(1, Math.ceil((ms - Date.now()) / 1000))
+  }
+  return null
 }
 
 async function post<T>(env: CardHedgeEnv, path: string, body: unknown): Promise<HedgeResult<T>> {
-  if (!env.CARDHEDGER_API_KEY) return { ok: false, status: 0, data: null, rateLimited: false }
+  if (!env.CARDHEDGER_API_KEY) return { ok: false, status: 0, data: null, rateLimited: false, retryAfter: null }
   try {
     const response = await fetch(`${BASE}${path}`, {
       method: 'POST',
       headers: { 'X-API-Key': env.CARDHEDGER_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    if (response.status === 429) return { ok: false, status: 429, data: null, rateLimited: true }
-    if (!response.ok) return { ok: false, status: response.status, data: null, rateLimited: false }
-    return { ok: true, status: response.status, data: (await response.json()) as T, rateLimited: false }
+    if (response.status === 429) return { ok: false, status: 429, data: null, rateLimited: true, retryAfter: retryAfterSeconds(response.headers) }
+    if (!response.ok) return { ok: false, status: response.status, data: null, rateLimited: false, retryAfter: null }
+    return { ok: true, status: response.status, data: (await response.json()) as T, rateLimited: false, retryAfter: null }
   } catch {
-    return { ok: false, status: 0, data: null, rateLimited: false }
+    return { ok: false, status: 0, data: null, rateLimited: false, retryAfter: null }
   }
 }
+
+export { post as hedgePost }
 
 const CATEGORY: Record<OpportunitySport, string> = { NFL: 'Football', NBA: 'Basketball', MLB: 'Baseball' }
 
