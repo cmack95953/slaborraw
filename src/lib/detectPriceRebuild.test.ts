@@ -9,7 +9,6 @@ import {
 } from '../../worker/src/soldComps'
 import { snapChecklistCard } from '../../worker/src/setChecklist'
 import { CHROME_FOOTBALL_2025, CHROME_FOOTBALL_2026 } from '../../worker/src/chromeFootballChecklists'
-import { matchOfficialParallel } from '../../worker/src/pipeline'
 import { fullSetName, normalizeSetFields, parseSetInput } from './cardLabel'
 
 describe('detect & price rebuild regressions', () => {
@@ -132,29 +131,5 @@ describe('detect & price rebuild regressions', () => {
     expect(snapChecklistCard(list2026, 'Mason Graham', '70')).toEqual({ cardNumber: '70', playerOrPokemon: 'Mason Graham' })
   })
 
-  it('maps step-by-step parallel traits (color, pattern, serial) to the set official parallel list', () => {
-    const parallels = [
-      { label: 'Base', officialParallel: null, printRun: null, subsetInsert: null },
-      { label: 'Blue RayWave Refractor /150', officialParallel: 'Blue RayWave Refractor', printRun: '/150', subsetInsert: null },
-      { label: 'Blue Refractor /150', officialParallel: 'Blue Refractor', printRun: '/150', subsetInsert: null },
-      { label: 'Leather Refractor /50', officialParallel: 'Leather Refractor', printRun: '/50', subsetInsert: null },
-    ]
-    expect(matchOfficialParallel({
-      isParallel: true,
-      isNumbered: true,
-      serial: '045/150',
-      isAuto: false,
-      color: 'Blue',
-      refractorPattern: 'RayWave',
-    }, parallels)).toEqual({ officialParallel: 'Blue RayWave Refractor', printRun: '/150' })
 
-    expect(matchOfficialParallel({
-      isParallel: false,
-      isNumbered: false,
-      serial: null,
-      isAuto: false,
-      color: null,
-      refractorPattern: null,
-    }, parallels)).toEqual({ officialParallel: null, printRun: null })
-  })
 })

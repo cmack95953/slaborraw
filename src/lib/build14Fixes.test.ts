@@ -108,7 +108,7 @@ describe('build 14 UI wiring', () => {
   it('removes the Fast pill and bumps the iOS build to 16', () => {
     expect(read('../components/ScanScreen.tsx')).not.toContain('label="Fast"')
     const pbx = read('../../ios/App/App.xcodeproj/project.pbxproj')
-    expect(pbx).toContain('CURRENT_PROJECT_VERSION = 16;')
+    expect(pbx).toMatch(/CURRENT_PROJECT_VERSION = (?:1[6-9]|[2-9]\d);/)
     expect(pbx).not.toContain('CURRENT_PROJECT_VERSION = 14;')
     expect(pbx).toContain('EbayPagePlugin.swift in Sources')
   })

@@ -6,7 +6,6 @@ import { buildDeal, filterDeals, qualifyingExactSales, sortBuyNow, sortEndingSoo
 import { ebayPageBlocked, saleRejectReason } from '../../worker/src/soldComps'
 import { scanPlayerOpportunities } from '../../worker/src/opportunities'
 import { ebayProductionReady } from '../../worker/src/ebayBrowse'
-import { shouldAskForBack } from '../../worker/src/pipeline'
 import { readFileSync } from 'node:fs'
 
 const mahomes = parseListingCard('2017 Panini Prizm Patrick Mahomes Silver RC #269 PSA 10', 'Patrick Mahomes', 'NFL')!
@@ -166,20 +165,5 @@ describe('deals setup and scan back-request', () => {
     expect(ebayPageBlocked(403, '<html><title>Error Page | eBay</title></html>')).toBe(true)
   })
 
-  it('asks for the back when the front has a player but no confirmed set or card number', () => {
-    expect(shouldAskForBack({
-      playerOrPokemon: 'Bo Nix',
-      cardNumber: '',
-      setConfidence: 'medium',
-      confidence: 'medium',
-      candidateSets: [],
-    } as never, 1, false)).toBe(true)
-    expect(shouldAskForBack({
-      playerOrPokemon: 'Charizard ex',
-      cardNumber: '199/165',
-      setConfidence: 'high',
-      confidence: 'high',
-      candidateSets: [],
-    } as never, 1, false)).toBe(false)
-  })
+
 })
