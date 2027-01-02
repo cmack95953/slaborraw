@@ -1,8 +1,11 @@
 import { applicationToken, searchFeedListings, ebayProductionReady, type EbayBrowseEnv, type FeedListing } from './ebayBrowse'
 import { lookupExactEbaySales } from './exactEbaySold'
-import { qualifyingExactSales, averageSales, discountPct, MIN_COMP_SALES } from './opportunityDeals'
+import { qualifyingExactSales, averageSales, discountPct, MIN_COMP_SALES, salesInWindow } from './opportunityDeals'
 import { parseListingCard, cardIdentityKey, exactCardLabel, type CardHold, type OpportunitySport, type ParsedListingCard } from './opportunityParse'
 import type { SoldSale, EbaySoldEnv } from './soldComps'
+import { titleDescriptors } from './exactTitleMatch'
+import { fetchItemCert } from './slabCerts'
+import { searchHedgeCards, pickExactHedgeCard, hedgeComps, hedgeCompsByCert, hedgeGrade, type CardHedgeEnv } from './cardHedge'
 
 export const FEED_SPORTS: OpportunitySport[] = ['NFL', 'NBA', 'MLB']
 export const FEED_HOLDS: CardHold[] = ['raw', 'slab']
@@ -143,7 +146,7 @@ export const FEED_PLAYERS: Record<OpportunitySport, string[]> = {
 
 const SPORT_WORD: Record<OpportunitySport, string> = { NFL: 'football', NBA: 'basketball', MLB: 'baseball' }
 
-export interface FeedEnv extends EbayBrowseEnv, EbaySoldEnv {}
+export interface FeedEnv extends EbayBrowseEnv, EbaySoldEnv, CardHedgeEnv {}
 
 export interface FeedTile {
   id: string
@@ -171,7 +174,7 @@ export interface FeedTile {
   compAverage: number | null
   saleCount: number
   discountPct: number | null
-  sales: Array<{ title: string; price: number; soldAt: string | null; url: string }>
+  sales: Array<{ title: string; price: number; soldAt: string | null; url: string; platform?: string }>
 }
 
 export type FeedSectionId = 'endingSoon' | 'underComps' | 'bidWars' | 'underRadar' | 'rareFinds' | 'budget'
@@ -256,10 +259,47 @@ function serialDenominator(serial: string | null | undefined): number | null {
   return m ? Number(m[1]) : null
 }
 
-function tileFrom(listing: StoredListing, card: ParsedListingCard, sport: OpportunitySport, sales: SoldSale[] | undefined, now: number): FeedTile {
+
+
+const HEDGE_IGNORE = new Set(['raw', 'base'])
+function hedgeSignature(title: string, player: string): string {
+  const cleaned = title.replace(/\s+-\s+(raw|psa|bgs|sgc|cgc|tag)\b.*$/i, '')
+  const set = new Set<string>()
+  for (const w of titleDescriptors(cleaned, player)) {
+    if (HEDGE_IGNORE.has(w)) continue
+    if (/^[a-z]{1,5}-?[a-z]*\d+[a-z0-9-]*$/.test(w) && /\d/.test(w) && !/^\d+$/.test(w)) continue
+    set.add(w)
+  }
+  return [...set].sort().join(' ')
+}
+
+function saleDedupeKey(sale: SoldSale): string {
+  const item = sale.url.match(/\/itm\/(?:[^/?#]+\/)?(\d+)/)?.[1]
+  if (item) return `ebay:${item}`
+  return `${sale.url}|${sale.price}|${(sale.soldAt ?? '').slice(0, 10)}`
+}
+
+/** Card Hedge sales first (primary), then Fanatics sales not already present. */
+function mergeSales(primary: SoldSale[], secondary: SoldSale[]): SoldSale[] {
+  const seen = new Set<string>()
+  const out: SoldSale[] = []
+  for (const sale of [...primary, ...secondary]) {
+    const key = saleDedupeKey(sale)
+    const loose = `${sale.price}|${(sale.soldAt ?? '').slice(0, 10)}`
+    if (seen.has(key) || seen.has(loose)) continue
+    seen.add(key)
+    seen.add(loose)
+    out.push(sale)
+  }
+  return out
+}
+
+function tileFrom(listing: StoredListing, card: ParsedListingCard, sport: OpportunitySport, sales: SoldSale[] | undefined, now: number, hedgeSalesFor?: (listing: StoredListing, card: ParsedListingCard) => SoldSale[] | null): FeedTile {
   const shipping = listing.shipping ?? 0
   const total = Math.round((listing.price + shipping) * 100) / 100
-  const exact = sales ? qualifyingExactSales(sales, card, now, listing.title) : []
+  const fanaticsExact = sales ? qualifyingExactSales(sales, card, now, listing.title) : []
+  const hedge = hedgeSalesFor ? hedgeSalesFor(listing, card) : null
+  const exact = mergeSales(hedge ?? [], fanaticsExact)
   const average = exact.length >= MIN_COMP_SALES ? averageSales(exact) : null
   const discount = average && average > 0 ? discountPct(total, average) : null
   return {
@@ -288,7 +328,7 @@ function tileFrom(listing: StoredListing, card: ParsedListingCard, sport: Opport
     compAverage: average,
     saleCount: exact.length,
     discountPct: discount,
-    sales: exact.slice(0, 12).map((sale) => ({ title: sale.title, price: sale.price, soldAt: sale.soldAt, url: sale.url })),
+    sales: exact.slice(0, 12).map((sale) => ({ title: sale.title, price: sale.price, soldAt: sale.soldAt, url: sale.url, platform: sale.platform })),
   }
 }
 
@@ -334,163 +374,273 @@ export function buildSections(tiles: FeedTile[], now: number): FeedSection[] {
   ]
 }
 
-async function rebuildSportFeed(env: FeedEnv, sport: OpportunitySport, listings: ListingsBlob, comps: CompsBlob, now: number) {
-  const holds = {} as SportFeed['holds']
-  let covered = 0
-  for (const player of FEED_PLAYERS[sport]) {
-    const entry = listings.players[player]
-    if (entry && now - entry.at < LISTING_TTL_MS) covered += 1
+
+
+interface HedgeBlob {
+  ids: Record<string, { at: number; cardId: string | null }>
+  comps: Record<string, { at: number; sales: SoldSale[]; via: string; sig?: string; title?: string }>
+  certs: Record<string, { cert: string | null; grader: string | null }>
+}
+
+interface PlayerStore extends HedgeBlob {
+  at: number
+  listings: StoredListing[]
+  fanatics: CompsBlob['cards']
+}
+
+interface RateBlob {
+  minute: number
+  minuteCount: number
+  day: string
+  dayCount: number
+  blockedUntil?: number
+}
+
+interface PlayerCursor {
+  index: number
+  coverage: Record<string, number>
+  rate: RateBlob
+  lastRunAt?: number
+  lastError?: string | null
+}
+
+const HEDGE_ID_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000
+const HEDGE_COMP_TTL_MS = 8 * 60 * 60 * 1000
+/** Plan limit: 10 requests/minute and 5,000/day. Leave room for other jobs using the same key. */
+const HEDGE_PER_MINUTE = 5
+const HEDGE_PER_DAY = 2500
+const HEDGE_CALLS_PER_RUN = 2
+const PLAYER_CURSOR_KEY = 'deals-feed:playercursor:v1'
+const ALTERED = /\b(altered|authentic|auth)\b/i
+
+export function playerStoreKey(sport: OpportunitySport, player: string): string {
+  return 'deals-player:v1:' + sport + ':' + encodeURIComponent(player.toLowerCase())
+}
+
+type Candidate = { listing: StoredListing; card: ParsedListingCard; identity: string; key: string; rank: number }
+
+async function fillPlayerCardHedge(env: FeedEnv, sport: OpportunitySport, store: PlayerStore, candidates: Candidate[], rate: RateBlob, now: number): Promise<number> {
+  if (!env.CARDHEDGER_API_KEY) return 0
+  let calls = 0
+  const syncRate = () => {
+    const minute = Math.floor(Date.now() / 60000)
+    const day = new Date().toISOString().slice(0, 10)
+    if (rate.minute !== minute) { rate.minute = minute; rate.minuteCount = 0 }
+    if (rate.day !== day) { rate.day = day; rate.dayCount = 0 }
   }
-  const tilesByHold: Record<CardHold, FeedTile[]> = { raw: [], slab: [] }
-  for (const player of FEED_PLAYERS[sport]) {
-    const entry = listings.players[player]
-    if (!entry || now - entry.at >= LISTING_TTL_MS) continue
-    for (const listing of entry.listings) {
-      if (listing.shipping == null) continue
-      const card = parseListingCard(listing.title, player, sport)
-      if (!card) continue
-      const comp = comps.cards[cardIdentityKey(card)]
-      tilesByHold[holdOf(card)].push(tileFrom(listing, card, sport, comp?.sales, now))
+  const canCall = () => {
+    syncRate()
+    return Date.now() >= (rate.blockedUntil ?? 0) && calls < HEDGE_CALLS_PER_RUN && rate.minuteCount < HEDGE_PER_MINUTE && rate.dayCount < HEDGE_PER_DAY
+  }
+  const count = () => { calls += 1; rate.minuteCount += 1; rate.dayCount += 1 }
+  const stopForLimit = (limited: boolean) => {
+    if (limited) rate.blockedUntil = (Math.floor(Date.now() / 60000) + 1) * 60000
+    return limited
+  }
+
+  const byKey = new Map<string, Candidate>()
+  for (const c of candidates) {
+    if (ALTERED.test(c.listing.title)) continue
+    const prev = byKey.get(c.key)
+    if (!prev || (store.certs[c.listing.id]?.cert && !store.certs[prev.listing.id]?.cert) ||
+        (!(store.certs[prev.listing.id]?.cert) && c.rank < prev.rank)) byKey.set(c.key, c)
+  }
+  // Finish matches started on a previous run; otherwise check ending-soon auctions first.
+  const pending = (c: Candidate) => Number(Boolean(store.ids[c.key]?.cardId && !store.comps[c.key]))
+  const ordered = [...byKey.values()].sort((a, b) => pending(b) - pending(a) || a.rank - b.rank)
+
+  for (const cand of ordered) {
+    if (!canCall()) break
+    const comp = store.comps[cand.key]
+    if (comp && now - comp.at < HEDGE_COMP_TTL_MS) continue
+    const expected = hedgeGrade(cand.card)
+    const certInfo = store.certs[cand.listing.id]
+    if (cand.card.grade.slabbed && certInfo?.cert && certInfo.grader && certInfo.grader !== 'TAG') {
+      count()
+      const res = await hedgeCompsByCert(env, certInfo.cert, certInfo.grader, expected)
+      if (stopForLimit(res.rateLimited)) break
+      if (res.ok && res.sales.length) {
+        store.comps[cand.key] = { at: Date.now(), sales: res.sales.slice(0, 40), via: 'cert' }
+        continue
+      }
+      if (!canCall()) break
     }
+    let id = store.ids[cand.key]
+    if (id && !id.cardId && now - id.at >= HEDGE_ID_MISS_TTL_MS) { delete store.ids[cand.key]; continue }
+    if (!id) {
+      count()
+      const res = await searchHedgeCards(env, cand.card, sport)
+      if (stopForLimit(res.rateLimited)) break
+      if (!res.ok) continue
+      const pick = pickExactHedgeCard(cand.listing.title, cand.card, res.data?.cards ?? [])
+      id = { at: Date.now(), cardId: pick?.card_id ?? null }
+      store.ids[cand.key] = id
+    }
+    if (!id.cardId) continue
+    if (!canCall()) break
+    count()
+    const res = await hedgeComps(env, id.cardId, expected)
+    if (stopForLimit(res.rateLimited)) break
+    if (res.ok) store.comps[cand.key] = { at: Date.now(), sales: res.sales.slice(0, 40), via: 'card' }
   }
-  for (const hold of FEED_HOLDS) holds[hold] = { sections: buildSections(tilesByHold[hold], now) }
-  const feed: SportFeed = {
-    sport,
-    updatedAt: new Date(now).toISOString(),
-    playersTotal: FEED_PLAYERS[sport].length,
-    playersCovered: covered,
-    holds,
-  }
-  await writeJson(env, `deals-feed:v1:${sport}`, feed)
-  return feed
+  return calls
 }
 
 export async function readSportFeed(env: FeedEnv, sport: OpportunitySport): Promise<SportFeed | null> {
-  return readJson<SportFeed | null>(env, `deals-feed:v1:${sport}`, null)
+  return readJson<SportFeed | null>(env, 'deals-feed:v1:' + sport, null)
 }
 
-/** One cron step: refresh a slice of players' listings, fill missing comps, rebuild every sport feed. */
-export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; error: string | null }> {
+/**
+ * One step for both manual refresh and cron. Each invocation reads and updates one player's data,
+ * then replaces only that player's tiles in the saved sport feed.
+ */
+export async function runFeedStep(env: FeedEnv): Promise<{ processed: string[]; error: string | null; cardHedgeCalls?: number; certs?: unknown }> {
   if (!ebayProductionReady(env)) return { processed: [], error: 'eBay production keys not configured' }
-  const now = Date.now()
-  let used = 0
-  const cursor = await readJson<CursorBlob>(env, 'deals-feed:cursor:v1', { index: 0 })
-  used += 1
   const all = jobs()
-  const token = await applicationToken(env)
-  used += 1
+  if (!all.length) return { processed: [], error: null }
+  const cursor = await readJson<PlayerCursor | null>(env, PLAYER_CURSOR_KEY, null)
+  if (!cursor) return { processed: [], error: 'Deals player storage is not initialized' }
+  const index = ((cursor.index % all.length) + all.length) % all.length
+  const job = all[index]!
+  const { sport, player } = job
+  const jobId = sport + ':' + player
+  cursor.index = (index + 1) % all.length
+
+  const [stored, token] = await Promise.all([
+    readJson<PlayerStore | null>(env, playerStoreKey(sport, player), null),
+    applicationToken(env),
+  ])
   if (!token) return { processed: [], error: 'eBay application token failed' }
-
-  const listingsBySport = new Map<OpportunitySport, ListingsBlob>()
-  const compsBySport = new Map<OpportunitySport, CompsBlob>()
-  const dirtyListings = new Set<OpportunitySport>()
-  const dirtyComps = new Set<OpportunitySport>()
-  const loadSport = async (sport: OpportunitySport) => {
-    if (!listingsBySport.has(sport)) {
-      const loaded = await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} })
-      for (const [name, entry] of Object.entries(loaded.players)) {
-        const kept = entry.listings.filter((listing) => listing.shipping != null && parseListingCard(listing.title, name, sport))
-        if (kept.length !== entry.listings.length) {
-          entry.listings = kept
-          dirtyListings.add(sport)
-        }
-      }
-      listingsBySport.set(sport, loaded)
-      compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} }))
-      used += 2
-    }
-  }
-
-  const processed: string[] = []
-  let index = all.length ? cursor.index % all.length : 0
+  const store: PlayerStore = stored ?? { at: 0, listings: [], fanatics: {}, ids: {}, comps: {}, certs: {} }
+  const now = Date.now()
+  const query = player + ' ' + SPORT_WORD[sport]
+  const [auctions, bins] = await Promise.all([
+    searchFeedListings(env, token, query, 'auction', { minPrice: MIN_PRICE, endsBeforeMs: now + AUCTION_WINDOW_MS, nowMs: now }),
+    searchFeedListings(env, token, query, 'bin', { minPrice: MIN_PRICE }),
+  ])
   let error: string | null = null
-  // Leave room for comp lookups, blob writes and three feed writes.
-  while (processed.length < 6 && used + 2 + 12 <= RUN_BUDGET) {
-    const job = all[index]!
-    await loadSport(job.sport)
-    const query = `${job.player} ${SPORT_WORD[job.sport]}`
-    const auctions = await searchFeedListings(env, token, query, 'auction', { minPrice: MIN_PRICE, endsBeforeMs: now + AUCTION_WINDOW_MS, nowMs: now })
-    used += 1
-    const bins = await searchFeedListings(env, token, query, 'bin', { minPrice: MIN_PRICE })
-    used += 1
-    if (auctions.error && bins.error) {
-      error = auctions.error
-    } else {
-      const merged = new Map<string, StoredListing>()
-      for (const listing of [...auctions.listings, ...bins.listings]) {
-        if (!merged.has(listing.id)) merged.set(listing.id, { ...listing, player: job.player })
-      }
-      // Keep only listings the feed can use (known shipping, parses to a card) so the stored blobs stay small.
-      const usable = [...merged.values()].filter((listing) => listing.shipping != null && parseListingCard(listing.title, job.player, job.sport))
-      listingsBySport.get(job.sport)!.players[job.player] = { at: Date.now(), listings: usable.slice(0, 300) }
-      dirtyListings.add(job.sport)
+  if (auctions.error && bins.error) {
+    error = auctions.error
+  } else {
+    const merged = new Map<string, StoredListing>()
+    // If only one of the two searches failed, keep that format's previous listings.
+    for (const old of store.listings) {
+      if ((old.format === 'auction' && auctions.error) || (old.format === 'bin' && bins.error)) merged.set(old.id, old)
     }
-    processed.push(`${job.sport}:${job.player}`)
-    index = (index + 1) % all.length
+    for (const listing of [...auctions.listings, ...bins.listings]) merged.set(listing.id, { ...listing, player })
+    store.listings = [...merged.values()]
+      .filter((l) => l.shipping != null && auctionInWindow(l, now) && parseListingCard(l.title, player, sport))
+      .slice(0, 300)
+    store.at = Date.now()
   }
 
-  // Comps: rotate which sport goes first, and walk every watched player's stored listings,
-  // so sports that were not refreshed this run still get their comps filled.
-  const budget = { used: 0, max: Math.max(0, RUN_BUDGET - used - 12) }
-  const compCursor = await readJson<{ index: number }>(env, 'deals-feed:compcursor:v1', { index: 0 })
-  const sportOrder = FEED_SPORTS.map((_, i) => FEED_SPORTS[(compCursor.index + i) % FEED_SPORTS.length]!)
-  // One sport per run keeps parsing within the CPU limit; the cursor rotates sports.
-  outer: for (const sport of sportOrder.slice(0, 1)) {
-    if (!listingsBySport.has(sport)) {
-      listingsBySport.set(sport, await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} }))
-      compsBySport.set(sport, await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} }))
-    }
-    const blob = listingsBySport.get(sport)!
-    const comps = compsBySport.get(sport)!
-    // Auctions ending soonest first, then Buy It Now, so Under Comps fills for live auctions first.
-    const candidates: Array<{ card: ParsedListingCard; key: string; rank: number }> = []
-    const seenKeys = new Set<string>()
-    for (const player of FEED_PLAYERS[sport]) {
-      const entry = blob.players[player]
-      if (!entry) continue
-      for (const listing of entry.listings) {
-        const card = parseListingCard(listing.title, player, sport)
-        if (!card || listing.shipping == null) continue
-        const key = cardIdentityKey(card)
-        if (seenKeys.has(key)) continue
-        seenKeys.add(key)
-        const end = listing.endsAt ? Date.parse(listing.endsAt) : Number.NaN
-        const rank = listing.format === 'auction' && Number.isFinite(end) ? end : Number.POSITIVE_INFINITY
-        candidates.push({ card, key, rank })
-      }
-    }
-    candidates.sort((a, b) => a.rank - b.rank)
-    for (const candidate of candidates) {
-      if (budget.used >= budget.max) break outer
-      const hit = comps.cards[candidate.key]
-      if (hit && Date.now() - hit.at < COMP_TTL_MS) continue
-      const before = budget.used
-      const sold = await lookupExactEbaySales(candidate.card, env, candidate.card, budget)
-      if (budget.used === before) budget.used += 1
-      if (!sold.blocked) {
-        comps.cards[candidate.key] = { at: Date.now(), sales: sold.sales.slice(0, 40) }
-        dirtyComps.add(sport)
-      }
+  const live = store.at > 0 && now - store.at < LISTING_TTL_MS
+  const candidates: Candidate[] = []
+  if (live) {
+    for (const listing of store.listings) {
+      if (listing.shipping == null || !auctionInWindow(listing, now)) continue
+      const card = parseListingCard(listing.title, player, sport)
+      if (!card) continue
+      const identity = cardIdentityKey(card)
+      const end = listing.endsAt ? Date.parse(listing.endsAt) : Number.NaN
+      const rank = listing.format === 'auction' && Number.isFinite(end) ? end : Number.POSITIVE_INFINITY
+      candidates.push({ listing, card, identity, key: identity + '#' + hedgeSignature(listing.title, player), rank })
     }
   }
-  await writeJson(env, 'deals-feed:compcursor:v1', { index: (compCursor.index + 1) % FEED_SPORTS.length })
+  const prioritized = [...candidates].sort((a, b) => a.rank - b.rank)
 
-  for (const sport of dirtyListings) await writeJson(env, `deals-feed:listings:v1:${sport}`, listingsBySport.get(sport))
-  for (const sport of dirtyComps) {
-    const comps = compsBySport.get(sport)!
-    for (const [key, entry] of Object.entries(comps.cards)) {
-      if (Date.now() - entry.at >= COMP_TTL_MS) delete comps.cards[key]
+  // Check at most one slab per run for a grading certificate in the eBay item specifics.
+  let certs = { lookedUp: 0, withCert: 0 }
+  const unchecked = prioritized.find((c) => c.card.grade.slabbed && !store.certs[c.listing.id])
+  if (unchecked) {
+    const record = await fetchItemCert(env, token, unchecked.listing.id, unchecked.listing.title)
+    certs = { lookedUp: 1, withCert: record?.cert ? 1 : 0 }
+    if (record) store.certs[unchecked.listing.id] = { cert: record.cert, grader: record.grader }
+  }
+
+  const rate = cursor.rate
+  let cardHedgeCalls = 0
+  try {
+    cardHedgeCalls = await fillPlayerCardHedge(env, sport, store, prioritized, rate, Date.now())
+  } catch (e) {
+    console.error('Card Hedge fill failed', e instanceof Error ? e.message : 'unknown error')
+  }
+
+  // Fanatics fallback for cards without enough Card Hedge sales.
+  const budget = { used: 0, max: 4 }
+  const seen = new Set<string>()
+  let fallbackLookups = 0
+  for (const c of prioritized) {
+    if (budget.used >= budget.max || fallbackLookups >= 2) break
+    if (seen.has(c.identity)) continue
+    seen.add(c.identity)
+    const h = store.comps[c.key]
+    if (h && now - h.at < 24 * 60 * 60 * 1000 && salesInWindow(h.sales, now).length >= MIN_COMP_SALES) continue
+    const hit = store.fanatics[c.identity]
+    if (hit && now - hit.at < COMP_TTL_MS) continue
+    fallbackLookups += 1
+    try {
+      const sold = await lookupExactEbaySales(c.card, env, c.card, budget)
+      if (!sold.blocked) store.fanatics[c.identity] = { at: Date.now(), sales: sold.sales.slice(0, 40) }
+    } catch {
+      // Keep previously cached real sales.
     }
-    await writeJson(env, `deals-feed:comps:v2:${sport}`, comps)
   }
-  // Rebuild only sports touched this run (plus one rotating sport) to stay within the CPU limit.
-  const rebuild = new Set<OpportunitySport>([...dirtyListings, ...dirtyComps])
-  rebuild.add(FEED_SPORTS[index % FEED_SPORTS.length]!)
-  for (const sport of rebuild) {
-    const listings = listingsBySport.get(sport) ?? await readJson<ListingsBlob>(env, `deals-feed:listings:v1:${sport}`, { players: {} })
-    const comps = compsBySport.get(sport) ?? await readJson<CompsBlob>(env, `deals-feed:comps:v2:${sport}`, { cards: {} })
-    await rebuildSportFeed(env, sport, listings, comps, Date.now())
+
+  const hedgeCache = new Map<string, SoldSale[]>()
+  const newTiles: Record<CardHold, FeedTile[]> = { raw: [], slab: [] }
+  for (const c of candidates) {
+    newTiles[holdOf(c.card)].push(tileFrom(c.listing, c.card, sport, store.fanatics[c.identity]?.sales, now, () => {
+      if (!c.card.grade.slabbed && ALTERED.test(c.listing.title)) return null
+      const entry = store.comps[c.key]
+      if (!entry || now - entry.at > 24 * 60 * 60 * 1000) return null
+      let sales = hedgeCache.get(c.key)
+      if (!sales) {
+        sales = salesInWindow(entry.sales, now).filter((sale) => !/\b(lot|reprint|altered)\b/i.test(sale.title))
+        hedgeCache.set(c.key, sales)
+      }
+      return sales
+    }))
   }
-  await writeJson(env, 'deals-feed:cursor:v1', { index, lastRunAt: Date.now(), lastError: error } satisfies CursorBlob)
-  return { processed, error }
+
+  // Drop unused cached data, but retain identity mappings so a card is not searched for again.
+  const activeIds = new Set(store.listings.map((l) => l.id))
+  for (const id of Object.keys(store.certs)) if (!activeIds.has(id)) delete store.certs[id]
+  for (const [key, entry] of Object.entries(store.fanatics)) if (now - entry.at >= 24 * 60 * 60 * 1000) delete store.fanatics[key]
+  for (const [key, entry] of Object.entries(store.comps)) if (now - entry.at >= 24 * 60 * 60 * 1000) delete store.comps[key]
+
+  cursor.coverage[jobId] = store.at
+  const previous = await readSportFeed(env, sport)
+  const holds = {} as SportFeed['holds']
+  for (const hold of FEED_HOLDS) {
+    const tiles = new Map<string, FeedTile>()
+    for (const section of previous?.holds[hold]?.sections ?? []) {
+      for (const tile of section.items) {
+        if (tile.player === player) continue
+        const at = cursor.coverage[sport + ':' + tile.player]
+        if (at !== undefined && now - at >= LISTING_TTL_MS) continue
+        tiles.set(tile.id, tile)
+      }
+    }
+    for (const tile of newTiles[hold]) tiles.set(tile.id, tile)
+    holds[hold] = { sections: buildSections([...tiles.values()], now) }
+  }
+  const feed: SportFeed = {
+    sport,
+    updatedAt: new Date().toISOString(),
+    playersTotal: FEED_PLAYERS[sport].length,
+    playersCovered: FEED_PLAYERS[sport].filter((p) => {
+      const at = cursor.coverage[sport + ':' + p]
+      return at !== undefined && at > 0 && now - at < LISTING_TTL_MS
+    }).length,
+    holds,
+  }
+  cursor.lastRunAt = Date.now()
+  cursor.lastError = error
+  await Promise.all([
+    writeJson(env, playerStoreKey(sport, player), store),
+    writeJson(env, 'deals-feed:v1:' + sport, feed),
+    writeJson(env, PLAYER_CURSOR_KEY, cursor),
+  ])
+  return { processed: [jobId], error, cardHedgeCalls, certs }
 }

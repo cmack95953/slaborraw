@@ -40,6 +40,6 @@ head_sampling_rate = 0.05
 binding = "SLABORRAW_KV"
 id = "150f2deaa2cd4fadae4c391e401e00be"
 
-# Deals market feed: refresh listings, comps and ready feeds every 5 minutes.
+# Deals market feed: refresh one player per minute, rotating through all sports.
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
